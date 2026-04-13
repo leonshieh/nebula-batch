@@ -1,0 +1,28 @@
+# 边模型
+
+# 边类型创建语句
+EDGE_CREATION_QUERIES = {
+    'BELONGS_TO': 'CREATE EDGE IF NOT EXISTS BELONGS_TO(created_at timestamp)',
+    'DEPENDS_ON_JOB': 'CREATE EDGE IF NOT EXISTS DEPENDS_ON_JOB(dependency_type string, upstream_file_name string, received_file_name string)',
+    'INPUT_FILE': 'CREATE EDGE IF NOT EXISTS INPUT_FILE(created_at timestamp)',
+    'OUTPUT_FILE': 'CREATE EDGE IF NOT EXISTS OUTPUT_FILE(created_at timestamp)'
+}
+
+# 边插入语句模板
+EDGE_INSERT_TEMPLATES = {
+    'BELONGS_TO': 'INSERT EDGE BELONGS_TO() VALUES "{job_name}"->"{project_name}":()',
+    'DEPENDS_ON_JOB': 'INSERT EDGE DEPENDS_ON_JOB(dependency_type, upstream_file_name, received_file_name) VALUES "{source_job}"->"{target_job}":("{dependency_type}", "{upstream_file_name}", "{received_file_name}")',
+    'INPUT_FILE': 'INSERT EDGE INPUT_FILE() VALUES "{file_path}"->"{job_name}":()',
+    'OUTPUT_FILE': 'INSERT EDGE OUTPUT_FILE() VALUES "{job_name}"->"{file_path}":()'
+}
+
+# 验证查询语句
+VALIDATION_QUERIES = {
+    'count_belongs_to': 'MATCH (j:job)-[r:BELONGS_TO]->(p:project) RETURN count(*)',
+    'get_belongs_to': 'MATCH (j:job)-[r:BELONGS_TO]->(p:project) RETURN j.job_name, p.project_name',
+    'count_depends_on_job': 'MATCH (j1:job)-[r:DEPENDS_ON_JOB]->(j2:job) RETURN count(*)',
+    'get_depends_on_job': 'MATCH (j1:job)-[r:DEPENDS_ON_JOB]->(j2:job) RETURN j1.job_name, j2.job_name, r.dependency_type, r.upstream_file_name, r.received_file_name',
+    'count_input_files': 'MATCH (f:file)<-[r:INPUT_FILE]-(j:job) RETURN count(*)',
+    'count_output_files': 'MATCH (j:job)-[r:OUTPUT_FILE]->(f:file) RETURN count(*)',
+    'count_all_files': 'MATCH (f:file) RETURN count(*)'
+}
