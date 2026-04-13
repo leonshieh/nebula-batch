@@ -1,5 +1,3 @@
-
-
 """
 Nebula 批量作业调度系统 API 入口
 基于 FastAPI 框架
@@ -8,35 +6,26 @@ Nebula 批量作业调度系统 API 入口
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.openapi.docs import get_swagger_ui_html
 import os
 from src.controllers.api_routes import router
 
 # 检测是否为离线环境
-OFFLINE_MODE = os.getenv('OFFLINE_MODE', 'false').lower() == 'true'
-
+OFFLINE_MODE = 'true'
 # 创建 FastAPI 应用
 app = FastAPI(
     title="Nebula 批量作业调度系统 API",
     description="用于查询工程状态和作业链路溯源的 REST API",
     version="1.0.0",
-    # Swagger UI 配置
-    swagger_ui_parameters=OFFLINE_MODE and {
-        "defaultModelsExpandDepth": -1,
-        "syntaxHighlight.theme": "monokai"
-    } or None,
-    docs_url="/docs",
-    redoc_url="/redoc",
-    # 离线模式下的静态资源路径
-    swagger_js_url=OFFLINE_MODE and "/static/swagger-ui-bundle.js" or None,
-    swagger_css_url=OFFLINE_MODE and "/static/swagger-ui.css" or None,
-    swagger_favicon_url=OFFLINE_MODE and "/static/favicon.png" or None,
-    redoc_js_url=OFFLINE_MODE and "/static/redoc.standalone.js" or None,
-    redoc_favicon_url=OFFLINE_MODE and "/static/favicon.png" or None
+
+    docs_url=None,
+    redoc_url=None,
 )
 
+
+
 # 配置静态文件服务（如果存在 static 目录）
-if os.path.exists('static'):
-    app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # 配置 CORS
 app.add_middleware(
@@ -62,11 +51,22 @@ async def root():
     return {
         "message": "Nebula 批量作业调度系统 API",
         "version": "1.0.0",
-        "mode": "offline" if OFFLINE_MODE else "online",
+        "mode": "offline" if OFFLINE_MODE else "online“,
+    }
         "docs": "/docs",
         "redoc": "/redoc",
         "health": "/health"
     }
+
+@app.get("/docs", include_in_schema=False)
+async def custom_swagger_ui_html():
+    return get_swagger_ui_html(
+        openapi_url=app.openapi_url,
+        title="test",
+        swagger_js_url="/static/swagger-ui-bundle.js",
+        swagger_css_url="/static/swagger-ui.css",
+        swagger_favicon_url="/static/favicon.png"
+    )
 
 # 健康检查
 @app.get("/health")
@@ -90,4 +90,3 @@ if __name__ == "__main__":
         port=8000,
         reload=True
     )
-

@@ -34,7 +34,7 @@ class EnhancedPathQuery:
             query = 'FETCH PROP ON job "%s" YIELD job.job_name, job.project_name, job.script_name, job.status, job.auto_start_time, job.latest_start_time, job.latest_end_time' % job_name
             result = session.execute(query)
             
-            if result.is_succeeded() and len(result.rows()) &gt; 0:
+            if result.is_succeeded() and len(result.rows()) > 0:
                 row = result.rows()[0]
                 if hasattr(row, 'values'):
                     props = self.value_parser.parse_row_values(
@@ -74,7 +74,7 @@ class EnhancedPathQuery:
                 query = 'FETCH PROP ON project "%s" YIELD project.project_name, project.application_system' % pid
                 result = session.execute(query)
                 
-                if result.is_succeeded() and len(result.rows()) &gt; 0:
+                if result.is_succeeded() and len(result.rows()) > 0:
                     row = result.rows()[0]
                     if hasattr(row, 'values'):
                         props = self.value_parser.parse_row_values(
@@ -148,7 +148,7 @@ class EnhancedPathQuery:
         paths = []
         
         def dfs(current_job, current_path, depth, visited):
-            if depth &gt; max_depth or current_job in visited:
+            if depth > max_depth or current_job in visited:
                 return
             
             visited.add(current_job)
@@ -156,16 +156,16 @@ class EnhancedPathQuery:
             
             # 根据方向构建查询
             if direction == 'upstream':
-                query = 'MATCH (s)-[r:DEPENDS_ON_JOB]-&gt;(t) WHERE id(t) == "%s" RETURN id(s) AS source' % current_job
+                query = 'MATCH (s)-[r:DEPENDS_ON_JOB]->(t) WHERE id(t) == "%s" RETURN id(s) AS source' % current_job
             else:
-                query = 'MATCH (s)-[r:DEPENDS_ON_JOB]-&gt;(t) WHERE id(s) == "%s" RETURN id(t) AS target' % current_job
+                query = 'MATCH (s)-[r:DEPENDS_ON_JOB]->(t) WHERE id(s) == "%s" RETURN id(t) AS target' % current_job
             
             result = session.execute(query)
             
             has_neighbors = False
             if result.is_succeeded():
                 for row in result.rows():
-                    if hasattr(row, 'values') and len(row.values) &gt; 0:
+                    if hasattr(row, 'values') and len(row.values) > 0:
                         neighbor_job = self.value_parser.parse_string(row.values[0], '')
                         if neighbor_job and neighbor_job != current_job:
                             has_neighbors = True
@@ -245,7 +245,7 @@ class EnhancedPathQuery:
         query = 'FETCH PROP ON job "%s" YIELD job.job_name, job.project_name, job.status' % node_id
         result = session.execute(query)
         
-        if result.is_succeeded() and len(result.rows()) &gt; 0:
+        if result.is_succeeded() and len(result.rows()) > 0:
             row = result.rows()[0]
             if hasattr(row, 'values'):
                 props = self.value_parser.parse_row_values(
@@ -263,7 +263,7 @@ class EnhancedPathQuery:
         query = 'FETCH PROP ON project "%s" YIELD project.project_name, project.application_system' % node_id
         result = session.execute(query)
         
-        if result.is_succeeded() and len(result.rows()) &gt; 0:
+        if result.is_succeeded() and len(result.rows()) > 0:
             row = result.rows()[0]
             if hasattr(row, 'values'):
                 props = self.value_parser.parse_row_values(
