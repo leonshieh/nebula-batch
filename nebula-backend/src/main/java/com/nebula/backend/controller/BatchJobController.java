@@ -1,0 +1,118 @@
+package com.nebula.backend.controller;
+
+import com.nebula.backend.dto.*;
+import com.nebula.backend.service.GraphVisualizationService;
+import com.nebula.backend.service.NebulaService;
+import com.vesoft.nebula.client.graph.data.ResultSet;
+import com.vesoft.nebula.client.graph.net.Session;
+import com.vesoft.nebula.client.graph.net.NebulaPool;
+import jakarta.validation.Valid;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+@Slf4j
+@RestController
+@RequestMapping("/api")
+public class BatchJobController {
+
+    @Autowired
+    private NebulaService nebulaService;
+
+    @Autowired
+    private GraphVisualizationService graphVisualizationService;
+
+    @PostMapping("/jobs/trace")
+    public ResponseEntity<JobTraceResponse> traceJob(@Valid @RequestBody JobTraceRequest request) {
+        log.info("查询作业链路: jobName={}, projectName={}, upstreamMaxLength={}, downstreamMaxLength={}",
+                request.getJobName(), request.getProjectName(),
+                request.getUpstreamMaxLength(), request.getDownstreamMaxLength());
+
+        JobTraceResponse response = nebulaService.traceJobPaths(
+                request.getJobName(),
+                request.getProjectName(),
+                request.getUpstreamMaxLength(),
+                request.getDownstreamMaxLength()
+        );
+
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/jobs/topology/image")
+    public ResponseEntity<byte[]> generateJobTopologyImage(@Valid @RequestBody JobTraceRequest request) {
+        log.info("生成作业拓扑图: jobName={}, projectName={}",
+                request.getJobName(), request.getProjectName());
+
+        byte[] imageBytes = graphVisualizationService.generateJobTopologyImage(
+                request.getJobName(),
+                request.getProjectName(),
+                request.getUpstreamMaxLength(),
+                request.getDownstreamMaxLength()
+        );
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.IMAGE_JPEG);
+        headers.setContentDispositionFormData("attachment",
+                String.format("%s_topology.jpg", request.getJobName()));
+
+        return ResponseEntity.ok()
+                .headers(headers)
+                .body(imageBytes);
+    }
+
+    @PostMapping("/subsystem/topology/image")
+    public ResponseEntity<byte[]> generateSubsystemTopologyImage(@Valid @RequestBody SubsystemTopologyRequest request) {
+        log.info("生成子系统拓扑图: projectName={}", request.getProjectName());
+
+        byte[] imageBytes = graphVisualizationService.generateSubsystemTopologyImage(request.getProjectName());
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.IMAGE_JPEG);
+        headers.setContentDispositionFormData("attachment",
+                String.format("%s_topology.jpg", request.getProjectName()));
+
+        return ResponseEntity.ok()
+                .headers(headers)
+                .body(imageBytes);
+    }
+
+    @GetMapping("/health")
+    public ResponseEntity<Map<String, String>> healthCheck() {
+        Map<String, String> response = new HashMap<>();
+        response.put("status", "healthy");
+        response.put("service", "nebula-backend");
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/jobs/topology/graph")
+    public ResponseEntity<GraphData> getJobTopologyGraph(@Valid @RequestBody JobTraceRequest request) {
+        log.info("获取作业拓扑图数据: jobName={}, projectName={}",
+                request.getJobName(), request.getProjectName());
+
+        GraphData graphData = nebulaService.getJobGraphData(
+                request.getJobName(),
+                request.getProjectName(),
+                request.getUpstreamMaxLength(),
+                request.getDownstreamMaxLength()
+        );
+
+        return ResponseEntity.ok(graphData);
+    }
+
+    @PostMapping("/subsystem/topology/graph")
+    public ResponseEntity<GraphData> getSubsystemTopologyGraph(@Valid @RequestBody SubsystemTopologyRequest request) {
+        log.info("获取子系统拓扑图数据: projectName={}", request.getProjectName());
+
+        GraphData graphData = nebulaService.getSubsystemGraphData(request.getProjectName());
+
+        return ResponseEntity.ok(graphData);
+    }
+}

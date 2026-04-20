@@ -1,0 +1,18 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: nebula-backend
+
+nebula:
+  host: 172.25.168.138
+  port: 9669
+  username: root
+  password: nebula
+  space: batch_job_space
+  connection-pool-size: 10
+
+logging:
+  level:
+    com.nebula.backend: DEBUG

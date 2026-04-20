@@ -1,7 +1,9 @@
 
 
+
 """
 增强版路径查询服务 - 支持上下游链路溯源
+使用 GO 查询替代 MATCH 查询以避免内存问题
 """
 
 from typing import List, Dict, Any
@@ -135,6 +137,7 @@ class EnhancedPathQuery:
     def _find_paths(self, session, start_job, max_depth, direction):
         """
         通用路径查找函数（向上/向下）
+        使用 GO 查询替代 MATCH 查询以避免内存问题
         
         Args:
             session: NebulaGraph 会话
@@ -154,11 +157,13 @@ class EnhancedPathQuery:
             visited.add(current_job)
             current_path.append(current_job)
             
-            # 根据方向构建查询
+            # 根据方向构建查询 - 使用 GO 而不是 MATCH
             if direction == 'upstream':
-                query = 'MATCH (s)-[r:DEPENDS_ON_JOB]->(t) WHERE id(t) == "%s" RETURN id(s) AS source' % current_job
+                # 上游: 查找依赖于 current_job 的作业（反向遍历边）
+                query = 'GO FROM "%s" OVER DEPENDS_ON_JOB REVERSELY YIELD id($^) AS source' % current_job
             else:
-                query = 'MATCH (s)-[r:DEPENDS_ON_JOB]->(t) WHERE id(s) == "%s" RETURN id(t) AS target' % current_job
+                # 下游: 查找 current_job 依赖的作业
+                query = 'GO FROM "%s" OVER DEPENDS_ON_JOB YIELD id($$) AS target' % current_job
             
             result = session.execute(query)
             
@@ -278,4 +283,3 @@ class EnhancedPathQuery:
                 }
         
         return None
-
