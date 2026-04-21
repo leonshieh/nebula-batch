@@ -1,5 +1,5 @@
 nebula:
-  host: 172.25.168.138
+  host: 127.0.0.1
   port: 9669
   username: root
   password: nebula
