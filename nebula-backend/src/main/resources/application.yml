@@ -6,7 +6,7 @@ spring:
     name: nebula-backend
 
 nebula:
-  host: 127.0.0.1
+  host: ${NEBULA_HOST:localhost}
   port: 9669
   username: root
   password: nebula

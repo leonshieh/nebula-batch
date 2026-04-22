@@ -43,6 +43,11 @@ export const batchJobApi = {
     const response = await api.get('/health');
     return response.data;
   },
+
+  searchJobs: async (data) => {
+    const response = await api.post('/jobs/search', data);
+    return response.data;
+  },
 };
 
 export default api;

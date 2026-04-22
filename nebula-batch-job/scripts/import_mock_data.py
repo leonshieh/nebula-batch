@@ -180,20 +180,22 @@ class MockDataImporter:
         )
     
     def import_internal_dependencies(self, all_jobs):
-        """导入工程内部依赖关系"""
+        """导入工程内部依赖关系，支持多个上游作业（逗号分隔）"""
         if not all_jobs:
             return
         
         dependencies = []
         for job in all_jobs:
             if job['upstream_job']:
-                dependencies.append({
-                    'source_job': job['upstream_job'],
-                    'target_job': job['job_name'],
-                    'dependency_type': "INTERNAL",
-                    'upstream_file_name': "",
-                    'received_file_name': ""
-                })
+                upstream_jobs = [j.strip() for j in job['upstream_job'].split(',') if j.strip()]
+                for upstream in upstream_jobs:
+                    dependencies.append({
+                        'source_job': upstream,
+                        'target_job': job['job_name'],
+                        'dependency_type': "INTERNAL",
+                        'upstream_file_name': "",
+                        'received_file_name': ""
+                    })
         
         if not dependencies:
             print("没有工程内部依赖关系")

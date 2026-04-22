@@ -20,6 +20,8 @@ TAG_CREATION_QUERY = '''CREATE TAG IF NOT EXISTS job(
 # 索引创建语句
 INDEX_CREATION_QUERY = 'CREATE TAG INDEX IF NOT EXISTS job_name_index ON job(job_name)'
 
+PROJECT_NAME_INDEX_CREATION_QUERY = 'CREATE TAG INDEX IF NOT EXISTS job_project_name_index ON job(project_name)'
+
 # 节点插入语句模板
 NODE_INSERT_TEMPLATE = '''INSERT VERTEX job(
     job_name, project_name, script_name, script_id, status,

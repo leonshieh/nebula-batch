@@ -43,6 +43,12 @@ public class NebulaService {
             }
 
             JobInfo targetJob = getJobInfo(session, jobName);
+            if (targetJob == null) {
+                throw new RuntimeException("作业不存在: " + jobName);
+            }
+            if (!projectName.equals(targetJob.getProjectName())) {
+                throw new RuntimeException("作业 " + jobName + " 不属于子系统 " + projectName + "，实际属于: " + targetJob.getProjectName());
+            }
             log.info("目标作业信息: jobName={}, projectName={}", targetJob.getJobName(), targetJob.getProjectName());
 
             List<List<JobInfo>> upstreamPaths = findPaths(session, jobName, upstreamMaxLength, "upstream");
@@ -86,32 +92,25 @@ public class NebulaService {
                 return jobs;
             }
 
-            String query = String.format(
-                    "LOOKUP ON job WHERE job.project_name == \"%s\" YIELD id(vertex) AS job_id, " +
-                    "job.job_name AS job_name, job.project_name AS proj_name, job.script_name AS script_name, " +
-                    "job.status AS status, job.auto_start_time AS auto_start_time, " +
-                    "job.latest_start_time AS latest_start_time, job.latest_end_time AS latest_end_time",
+            String goQuery = String.format(
+                    "GO FROM \"%s\" OVER BELONGS_TO REVERSELY YIELD id($$) AS job_id",
                     projectName
             );
-            ResultSet result = session.execute(query);
-            if (result.isSucceeded()) {
-                for (int i = 0; i < result.rowsSize(); i++) {
-                    ResultSet.Record record = result.rowValues(i);
-                    JobInfo job = JobInfo.builder()
-                            .jobName(getStringValue(record, "job_name"))
-                            .projectName(getStringValue(record, "proj_name"))
-                            .scriptName(getStringValue(record, "script_name"))
-                            .status(getStringValue(record, "status"))
-                            .autoStartTime(getStringValue(record, "auto_start_time"))
-                            .latestStartTime(getStringValue(record, "latest_start_time"))
-                            .latestEndTime(getStringValue(record, "latest_end_time"))
-                            .build();
-                    if (job.getJobName() != null && !job.getJobName().isEmpty()) {
+            ResultSet goResult = session.execute(goQuery);
+            if (!goResult.isSucceeded()) {
+                log.error("查询子系统作业失败: projectName={}, error={}", projectName, goResult.getErrorMessage());
+                return jobs;
+            }
+
+            for (int i = 0; i < goResult.rowsSize(); i++) {
+                ResultSet.Record record = goResult.rowValues(i);
+                String jobId = getStringValue(record, "job_id");
+                if (jobId != null && !jobId.isEmpty()) {
+                    JobInfo job = getJobInfo(session, jobId);
+                    if (job != null) {
                         jobs.add(job);
                     }
                 }
-            } else {
-                log.error("查询子系统作业失败: {}", result.getErrorMessage());
             }
         } catch (Exception e) {
             log.error("获取子系统作业失败: {}", e.getMessage(), e);
@@ -140,23 +139,44 @@ public class NebulaService {
                 return result;
             }
 
-            String query = String.format(
-                    "LOOKUP ON DEPENDS_ON_JOB YIELD edge AS e, " +
-                    "src(e) AS source, dst(e) AS target"
+            Set<String> jobIds = new HashSet<>();
+            String goQuery = String.format(
+                    "GO FROM \"%s\" OVER BELONGS_TO REVERSELY YIELD id($$) AS job_id",
+                    projectName
             );
-            ResultSet resultSet = session.execute(query);
-            if (resultSet.isSucceeded()) {
-                for (int i = 0; i < resultSet.rowsSize(); i++) {
-                    ResultSet.Record record = resultSet.rowValues(i);
-                    String sourceJob = getStringValue(record, "source");
-                    String targetJob = getStringValue(record, "target");
-                    Map<String, String> edge = new HashMap<>();
-                    edge.put("source", sourceJob);
-                    edge.put("target", targetJob);
-                    edges.add(edge);
+            ResultSet goResult = session.execute(goQuery);
+            if (!goResult.isSucceeded()) {
+                log.error("查询子系统作业失败: projectName={}, error={}", projectName, goResult.getErrorMessage());
+                result.put("edges", edges);
+                return result;
+            }
+
+            for (int i = 0; i < goResult.rowsSize(); i++) {
+                ResultSet.Record record = goResult.rowValues(i);
+                String jobId = getStringValue(record, "job_id");
+                if (jobId != null && !jobId.isEmpty()) {
+                    jobIds.add(jobId);
                 }
-            } else {
-                log.error("查询子系统依赖关系失败: {}", resultSet.getErrorMessage());
+            }
+
+            for (String jobId : jobIds) {
+                String edgeQuery = String.format(
+                        "GO FROM \"%s\" OVER DEPENDS_ON_JOB YIELD id($$) AS target",
+                        jobId
+                );
+                ResultSet edgeResult = session.execute(edgeQuery);
+                if (edgeResult.isSucceeded()) {
+                    for (int i = 0; i < edgeResult.rowsSize(); i++) {
+                        ResultSet.Record record = edgeResult.rowValues(i);
+                        String target = getStringValue(record, "target");
+                        if (target != null && !target.isEmpty()) {
+                            Map<String, String> edge = new HashMap<>();
+                            edge.put("source", jobId);
+                            edge.put("target", target);
+                            edges.add(edge);
+                        }
+                    }
+                }
             }
         } catch (Exception e) {
             log.error("获取子系统依赖关系失败: {}", e.getMessage(), e);
@@ -196,21 +216,11 @@ public class NebulaService {
             } else {
                 String errorMsg = result.isSucceeded() ? "节点不存在" : result.getErrorMessage();
                 log.warn("查询作业 {} 信息失败: {}", jobName, errorMsg);
-                return JobInfo.builder()
-                        .jobName(jobName)
-                        .projectName("")
-                        .scriptName(jobName)
-                        .status("")
-                        .build();
+                return null;
             }
         } catch (IOErrorException e) {
             log.error("获取作业信息 IO 异常: jobName={}, error={}", jobName, e.getMessage());
-            return JobInfo.builder()
-                    .jobName(jobName)
-                    .projectName("")
-                    .scriptName(jobName)
-                    .status("")
-                    .build();
+            return null;
         }
     }
 
@@ -240,9 +250,11 @@ public class NebulaService {
 
         visited.add(currentJob);
         JobInfo jobInfo = getJobInfo(session, currentJob);
-        if (jobInfo != null) {
-            currentPath.add(jobInfo);
+        if (jobInfo == null) {
+            visited.remove(currentJob);
+            return;
         }
+        currentPath.add(jobInfo);
 
         List<String> neighbors = getNeighbors(session, currentJob, direction);
         boolean hasNeighbors = !neighbors.isEmpty();
@@ -416,49 +428,31 @@ public class NebulaService {
                 return GraphData.builder().build();
             }
 
-            Set<String> startingJobIds = new HashSet<>();
-
-            if ("ENGINEER_A".equals(projectName)) {
-                for (int i = 1; i <= 300; i++) {
-                    startingJobIds.add("job_A_exp_PRF_CUST_" + i);
-                    startingJobIds.add("job_A_load_PRF_CONF_" + i);
-                    startingJobIds.add("job_A_cd_PRF_DESK_" + i);
-                    startingJobIds.add("job_A_exp_IFM_P01_" + i);
-                    startingJobIds.add("job_A_load_IFM_P01_" + i);
-                    startingJobIds.add("job_A_cd_IFM_P01_" + i);
-                }
-            } else if ("ENGINEER_B".equals(projectName)) {
-                for (int i = 1; i <= 300; i++) {
-                    startingJobIds.add("job_B_exp_PRF_APPL_" + i);
-                    startingJobIds.add("job_B_exp_PRF_COPR_" + i);
-                    startingJobIds.add("job_B_exp_PRF_CS_" + i);
-                    startingJobIds.add("job_B_exp_PRF_DESK_" + i);
-                    startingJobIds.add("job_B_exp_PRF_CMNTY_" + i);
-                    startingJobIds.add("job_B_exp_IFM_P03_" + i);
-                }
-            } else if ("ENGINEER_C".equals(projectName)) {
-                for (int i = 1; i <= 300; i++) {
-                    startingJobIds.add("job_C_exp_PRF_APPL_" + i);
-                    startingJobIds.add("job_C_exp_PRF_COPR_" + i);
-                    startingJobIds.add("job_C_exp_PRF_CS_" + i);
-                    startingJobIds.add("job_C_exp_PRF_DESK_" + i);
-                    startingJobIds.add("job_C_exp_PRF_CMNTY_" + i);
-                    startingJobIds.add("job_C_exp_IFM_P03_" + i);
-                }
-            } else {
-                startingJobIds.add("job_A_exp_PRF_CUST_21");
-            }
-
             Set<String> allJobIds = new HashSet<>();
 
-            for (String jobId : startingJobIds) {
-                JobInfo job = getJobInfo(session, jobId);
-                if (job != null) {
+            String goQuery = String.format(
+                    "GO FROM \"%s\" OVER BELONGS_TO REVERSELY YIELD id($$) AS job_id",
+                    projectName
+            );
+            ResultSet goResult = session.execute(goQuery);
+            if (!goResult.isSucceeded()) {
+                log.error("查询子系统作业失败: projectName={}, error={}", projectName, goResult.getErrorMessage());
+                throw new RuntimeException("子系统不存在或查询失败: " + projectName);
+            }
+
+            for (int i = 0; i < goResult.rowsSize(); i++) {
+                ResultSet.Record record = goResult.rowValues(i);
+                String jobId = getStringValue(record, "job_id");
+                if (jobId != null && !jobId.isEmpty()) {
                     allJobIds.add(jobId);
                 }
             }
 
-            log.info("找到 {} 个作业节点", allJobIds.size());
+            if (allJobIds.isEmpty()) {
+                throw new RuntimeException("子系统不存在: " + projectName);
+            }
+
+            log.info("子系统 {} 找到 {} 个作业节点", projectName, allJobIds.size());
 
             for (String jobId : allJobIds) {
                 JobInfo job = getJobInfo(session, jobId);
@@ -486,8 +480,11 @@ public class NebulaService {
                 }
             }
 
+        } catch (RuntimeException e) {
+            throw e;
         } catch (Exception e) {
             log.error("生成子系统拓扑图异常: {}", e.getMessage(), e);
+            throw new RuntimeException("生成子系统拓扑图失败: " + e.getMessage(), e);
         } finally {
             if (session != null) {
                 session.release();
@@ -516,5 +513,167 @@ public class NebulaService {
                     .build();
             nodeMap.put(job.getJobName(), node);
         }
+    }
+
+    public JobSearchResponse searchJobs(JobSearchRequest request) {
+        log.info("开始检索作业 - projectName={}, jobName={}, page={}, pageSize={}, sortBy={}, sortOrder={}",
+                request.getProjectName(), request.getJobName(),
+                request.getPage(), request.getPageSize(),
+                request.getSortBy(), request.getSortOrder());
+
+        Session session = null;
+        try {
+            session = nebulaPool.getSession(nebulaConfig.getUsername(), nebulaConfig.getPassword(), true);
+            if (session == null) {
+                log.error("无法获取 NebulaGraph 会话");
+                return emptyResponse(request);
+            }
+
+            ResultSet useResult = session.execute("USE " + nebulaConfig.getSpace());
+            if (!useResult.isSucceeded()) {
+                log.error("使用空间失败: {}", useResult.getErrorMessage());
+                return emptyResponse(request);
+            }
+
+            List<JobInfo> allJobs;
+
+            if (request.getProjectName() != null && !request.getProjectName().isBlank()) {
+                String goQuery = String.format(
+                        "GO FROM \"%s\" OVER BELONGS_TO REVERSELY YIELD id($$) AS job_id",
+                        request.getProjectName()
+                );
+                ResultSet goResult = session.execute(goQuery);
+                if (!goResult.isSucceeded()) {
+                    throw new RuntimeException("子系统不存在: " + request.getProjectName());
+                }
+                if (goResult.rowsSize() == 0) {
+                    return emptyResponse(request);
+                }
+
+                allJobs = new ArrayList<>();
+                for (int i = 0; i < goResult.rowsSize(); i++) {
+                    ResultSet.Record record = goResult.rowValues(i);
+                    String jobId = getStringValue(record, "job_id");
+                    if (jobId != null && !jobId.isEmpty()) {
+                        JobInfo job = getJobInfo(session, jobId);
+                        if (job != null) {
+                            allJobs.add(job);
+                        }
+                    }
+                }
+            } else {
+                allJobs = getAllProjectJobs(session);
+            }
+
+            List<JobInfo> filtered = filterByJobName(allJobs, request.getJobName());
+
+            sortJobs(filtered, request.getSortBy(), request.getSortOrder());
+
+            long total = filtered.size();
+            int totalPages = (int) Math.ceil((double) total / request.getPageSize());
+            int offset = request.getOffset();
+            int end = Math.min(offset + request.getPageSize(), filtered.size());
+            List<JobInfo> pagedJobs = offset < end ? filtered.subList(offset, end) : new ArrayList<>();
+
+            JobSearchResponse response = JobSearchResponse.builder()
+                    .jobs(pagedJobs)
+                    .total(total)
+                    .page(request.getPage())
+                    .pageSize(request.getPageSize())
+                    .totalPages(totalPages)
+                    .build();
+
+            log.info("作业检索完成 - total={}, page={}, totalPages={}, returned={}",
+                    total, request.getPage(), totalPages, pagedJobs.size());
+            return response;
+
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("检索作业异常: {}", e.getMessage(), e);
+            throw new RuntimeException("检索作业失败: " + e.getMessage(), e);
+        } finally {
+            if (session != null) {
+                session.release();
+            }
+        }
+    }
+
+    private List<JobInfo> getAllProjectJobs(Session session) {
+        List<JobInfo> jobs = new ArrayList<>();
+        try {
+            Set<String> projectNames = new HashSet<>();
+            ResultSet projects = session.execute(
+                    "MATCH (p:project) RETURN id(p) AS project_name LIMIT 100"
+            );
+            if (projects.isSucceeded()) {
+                for (int i = 0; i < projects.rowsSize(); i++) {
+                    String pn = getStringValue(projects.rowValues(i), "project_name");
+                    if (pn != null && !pn.isEmpty()) projectNames.add(pn);
+                }
+            }
+
+            for (String projectName : projectNames) {
+                String goQuery = String.format(
+                        "GO FROM \"%s\" OVER BELONGS_TO REVERSELY YIELD id($$) AS job_id",
+                        projectName
+                );
+                ResultSet goResult = session.execute(goQuery);
+                if (goResult.isSucceeded()) {
+                    for (int i = 0; i < goResult.rowsSize(); i++) {
+                        String jobId = getStringValue(goResult.rowValues(i), "job_id");
+                        if (jobId != null && !jobId.isEmpty()) {
+                            JobInfo job = getJobInfo(session, jobId);
+                            if (job != null) {
+                                jobs.add(job);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("获取所有作业失败: {}", e.getMessage());
+        }
+        return jobs;
+    }
+
+    private List<JobInfo> filterByJobName(List<JobInfo> jobs, String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return new ArrayList<>(jobs);
+        }
+        String lowerKeyword = keyword.toLowerCase();
+        List<JobInfo> result = new ArrayList<>();
+        for (JobInfo job : jobs) {
+            if (job.getJobName() != null && job.getJobName().toLowerCase().contains(lowerKeyword)) {
+                result.add(job);
+            }
+        }
+        return result;
+    }
+
+    private void sortJobs(List<JobInfo> jobs, String sortBy, String sortOrder) {
+        boolean ascending = !"desc".equalsIgnoreCase(sortOrder);
+
+        Comparator<JobInfo> comparator = switch (sortBy.toLowerCase()) {
+            case "projectname" -> Comparator.comparing(j -> j.getProjectName() != null ? j.getProjectName() : "");
+            case "scriptname" -> Comparator.comparing(j -> j.getScriptName() != null ? j.getScriptName() : "");
+            case "status" -> Comparator.comparing(j -> j.getStatus() != null ? j.getStatus() : "");
+            default -> Comparator.comparing(j -> j.getJobName() != null ? j.getJobName() : "");
+        };
+
+        if (!ascending) {
+            comparator = comparator.reversed();
+        }
+        jobs.sort(comparator);
+    }
+
+    private JobSearchResponse emptyResponse(JobSearchRequest request) {
+        return JobSearchResponse.builder()
+                .jobs(new ArrayList<>())
+                .total(0)
+                .page(request.getPage())
+                .pageSize(request.getPageSize())
+                .totalPages(0)
+                .build();
     }
 }

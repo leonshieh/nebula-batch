@@ -1,0 +1,31 @@
+
+version: '3.8'
+
+services:
+  backend:
+    build: ./nebula-backend
+    container_name: nebula-backend
+    ports:
+      - "8080:8080"
+    networks:
+      - nebula-net
+    restart: unless-stopped
+    environment:
+      - NEBULA_HOST=${NEBULA_HOST:-host.docker.internal}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  frontend:
+    build: ./nebula-frontend
+    container_name: nebula-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - nebula-net
+    restart: unless-stopped
+
+networks:
+  nebula-net:
+    driver: bridge

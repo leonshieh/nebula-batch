@@ -4,6 +4,7 @@
 import time
 from src.models.job_model import TAG_CREATION_QUERY as JOB_TAG_CREATION_QUERY
 from src.models.job_model import INDEX_CREATION_QUERY as JOB_INDEX_CREATION_QUERY
+from src.models.job_model import PROJECT_NAME_INDEX_CREATION_QUERY as JOB_PROJECT_NAME_INDEX_CREATION_QUERY
 from src.models.project_model import TAG_CREATION_QUERY as PROJECT_TAG_CREATION_QUERY
 from src.models.project_model import INDEX_CREATION_QUERY as PROJECT_INDEX_CREATION_QUERY
 from src.models.file_model import TAG_CREATION_QUERY as FILE_TAG_CREATION_QUERY
@@ -22,11 +23,12 @@ class SchemaManager:
         ]
         self.index_definitions = [
             ('Job', JOB_INDEX_CREATION_QUERY),
+            ('Job-ProjectName', JOB_PROJECT_NAME_INDEX_CREATION_QUERY),
             ('Project', PROJECT_INDEX_CREATION_QUERY),
             ('File', FILE_INDEX_CREATION_QUERY)
         ]
         self.tag_names = ['job', 'project', 'file']
-        self.index_names = ['job_name_index', 'project_name_index', 'file_path_index']
+        self.index_names = ['job_name_index', 'job_project_name_index', 'project_name_index', 'file_path_index']
         self.edge_names = ['BELONGS_TO', 'DEPENDS_ON_JOB', 'INPUT_FILE', 'OUTPUT_FILE']
     
     def create_schema(self):
@@ -59,6 +61,13 @@ class SchemaManager:
                 print("\n创建索引...")
                 self._execute_queries(session, self.index_definitions, '索引')
                 print("索引创建成功")
+                
+                # 重建索引
+                print("\n重建索引...")
+                for index_name in self.index_names:
+                    rebuild_query = f'REBUILD TAG INDEX {index_name}'
+                    result = session.execute(rebuild_query)
+                    print(f"重建索引 {index_name}... 状态: {result.is_succeeded()}")
                 
                 # 再次等待同步
                 print("\n再次等待 Schema 同步（3秒）...")

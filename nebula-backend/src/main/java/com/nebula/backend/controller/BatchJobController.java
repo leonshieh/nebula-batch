@@ -115,4 +115,22 @@ public class BatchJobController {
 
         return ResponseEntity.ok(graphData);
     }
+
+    @PostMapping("/jobs/search")
+    public ResponseEntity<JobSearchResponse> searchJobs(@RequestBody JobSearchRequest request) {
+        log.info("检索批量作业: projectName={}, jobName={}, page={}, pageSize={}, sortBy={}, sortOrder={}",
+                request.getProjectName(), request.getJobName(),
+                request.getPage(), request.getPageSize(),
+                request.getSortBy(), request.getSortOrder());
+
+        if (request.getPage() < 1) {
+            request.setPage(1);
+        }
+        if (request.getPageSize() < 1 || request.getPageSize() > 100) {
+            request.setPageSize(20);
+        }
+
+        JobSearchResponse response = nebulaService.searchJobs(request);
+        return ResponseEntity.ok(response);
+    }
 }

@@ -1,0 +1,237 @@
+.job-search {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.search-card,
+.result-card {
+  background: white;
+  border-radius: 8px;
+  padding: 1.5rem;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+.search-card h2,
+.result-card h3 {
+  margin-bottom: 1.5rem;
+  color: #2c3e50;
+}
+
+.search-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.search-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.search-group label {
+  margin-bottom: 0.5rem;
+  font-weight: 500;
+  color: #555;
+}
+
+.search-group input,
+.search-group select {
+  padding: 0.75rem;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 1rem;
+}
+
+.search-group input:focus,
+.search-group select:focus {
+  outline: none;
+  border-color: #0366d6;
+}
+
+.search-buttons {
+  display: flex;
+  gap: 1rem;
+}
+
+.search-buttons button {
+  padding: 0.75rem 1.5rem;
+  border: none;
+  border-radius: 4px;
+  font-size: 1rem;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.search-buttons button[type="submit"] {
+  background-color: #0366d6;
+  color: white;
+}
+
+.search-buttons button[type="submit"]:hover:not(:disabled) {
+  background-color: #0256b3;
+}
+
+.search-buttons button[type="button"] {
+  background-color: #6c757d;
+  color: white;
+}
+
+.search-buttons button[type="button"]:hover:not(:disabled) {
+  background-color: #5a6268;
+}
+
+.search-buttons button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.error-message {
+  margin-top: 1rem;
+  padding: 1rem;
+  background-color: #f8d7da;
+  color: #721c24;
+  border-radius: 4px;
+  border: 1px solid #f5c6cb;
+}
+
+.result-header {
+  margin-bottom: 1rem;
+}
+
+.no-data {
+  text-align: center;
+  padding: 3rem;
+  color: #999;
+  font-size: 1.1rem;
+}
+
+.table-wrapper {
+  overflow-x: auto;
+}
+
+.job-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.job-table thead {
+  background-color: #f8f9fa;
+}
+
+.job-table th,
+.job-table td {
+  padding: 0.75rem 1rem;
+  text-align: left;
+  border-bottom: 1px solid #e9ecef;
+  white-space: nowrap;
+}
+
+.job-table th {
+  font-weight: 600;
+  color: #495057;
+  position: relative;
+  user-select: none;
+}
+
+.job-table th.sortable {
+  cursor: pointer;
+}
+
+.job-table th.sortable:hover {
+  color: #0366d6;
+  background-color: #e9ecef;
+}
+
+.job-table tbody tr:hover {
+  background-color: #f8f9fa;
+}
+
+.job-name-cell {
+  font-family: monospace;
+  font-size: 0.8rem;
+}
+
+.status-badge {
+  display: inline-block;
+  padding: 0.2rem 0.6rem;
+  border-radius: 12px;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.status-badge.running {
+  background-color: #e3f2fd;
+  color: #1565c0;
+}
+
+.status-badge.success {
+  background-color: #e8f5e9;
+  color: #2e7d32;
+}
+
+.status-badge.failed {
+  background-color: #ffebee;
+  color: #c62828;
+}
+
+.status-badge.idle {
+  background-color: #f5f5f5;
+  color: #616161;
+}
+
+.status-badge.unknown {
+  background-color: #f5f5f5;
+  color: #999;
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid #e9ecef;
+}
+
+.page-btn {
+  padding: 0.4rem 0.75rem;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  background: white;
+  color: #333;
+  cursor: pointer;
+  font-size: 0.875rem;
+  transition: all 0.2s;
+}
+
+.page-btn:hover:not(:disabled):not(.active) {
+  background-color: #f0f0f0;
+  border-color: #0366d6;
+  color: #0366d6;
+}
+
+.page-btn.active {
+  background-color: #0366d6;
+  color: white;
+  border-color: #0366d6;
+}
+
+.page-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.page-ellipsis {
+  padding: 0 0.5rem;
+  color: #999;
+}
+
+.page-info {
+  margin-left: 1rem;
+  color: #666;
+  font-size: 0.875rem;
+}

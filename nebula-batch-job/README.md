@@ -1,28 +1,38 @@
-# 批量作业导入 NebulaGraph 工程
+# Nebula 批量作业数据导入工具
 
 ## 项目简介
 
-本工程用于将批量作业数据导入到 NebulaGraph 数据库中，支持作业属性管理、依赖关系管理和状态跟踪。
+本工具用于将批量作业数据导入到 NebulaGraph 数据库中，支持作业属性管理、依赖关系管理和状态跟踪。
+
+**注意**: 后台 API 服务已迁移至 `nebula-backend` 项目，本项目仅用于数据导入和管理。
 
 ## 项目结构
 
 ```
-ebula-batch-job/
-├── config/          # 配置文件
-│   └── config.yaml  # NebulaGraph 连接配置
-├── data/            # 数据文件
-│   ├── jobs.csv              # 作业数据
-│   ├── projects.csv          # 工程数据
-│   ├── files.csv             # 文件数据
-│   ├── job_dependencies.csv  # 作业依赖关系
-│   └── file_dependencies.csv # 文件依赖关系
-├── scripts/         # 脚本文件
-│   └── import_batch_jobs.py  # 主导入脚本
-├── src/             # 源代码
-│   ├── data_cleaner.py       # 数据清洗模块
-│   └── nebula_importer.py    # NebulaGraph 导入模块
-├── requirements.txt # Python 依赖
-└── README.md        # 项目文档
+nebula-batch-job/
+├── config/              # 配置文件
+│   └── config.yaml      # NebulaGraph 连接配置
+├── data/                # 数据文件目录
+├── offline_packages/    # 离线依赖包
+├── scripts/             # 脚本文件
+│   ├── check_space_config.py    # 检查空间配置
+│   ├── clear_data.py            # 清理数据
+│   ├── drop_schema.py           # 删除 Schema
+│   ├── generate_mock_data.py    # 生成测试数据
+│   ├── import_mock_data.py      # 导入测试数据
+│   ├── recreate_schema.py       # 重建 Schema
+│   └── recreate_space.py        # 重建图空间
+├── src/                 # 源代码
+│   ├── models/          # 数据模型
+│   ├── services/        # 服务模块
+│   │   ├── data_cleaner.py      # 数据清洗
+│   │   ├── data_importer.py     # 数据导入
+│   │   ├── schema_manager.py    # Schema 管理
+│   │   ├── nebula_connection.py # NebulaGraph 连接
+│   │   └── validator.py         # 数据验证
+│   └── utils/           # 工具函数
+├── requirements.txt     # Python 依赖
+└── README.md            # 项目文档
 ```
 
 ## 数据模型
@@ -33,7 +43,7 @@ ebula-batch-job/
    - 属性: job_name, project_name, description, script_name, status, last_run_time, created_at
 
 2. **Project (工程)**
-   - 属性: project_name, description, created_at
+   - 属性: project_name, application_system, created_at
 
 3. **File (文件)**
    - 属性: file_path, file_type, size, last_modified
@@ -42,18 +52,25 @@ ebula-batch-job/
 
 1. **BELONGS_TO (属于)** - Job → Project
 2. **DEPENDS_ON_JOB (依赖作业)** - Job → Job
-3. **DEPENDS_ON_FILE (依赖文件)** - Job → File
+3. **INPUT_FILE (输入文件)** - Job → File
+4. **OUTPUT_FILE (输出文件)** - Job → File
 
 ## 环境要求
 
-- Python 3.7+
+- Python 3.10+
 - NebulaGraph 3.0+
 - 依赖包: nebula3-python, pandas, python-dateutil, pyyaml
 
 ## 安装依赖
 
+### 在线安装
 ```bash
 pip install -r requirements.txt
+```
+
+### 离线安装
+```bash
+pip install --no-index --find-links=./offline_packages -r requirements.txt
 ```
 
 ## 配置修改
@@ -69,29 +86,31 @@ nebula:
   space: batch_job_space
 ```
 
-## 数据准备
+## 快速开始
 
-在 `data/` 目录下准备以下 CSV 文件：
-
-1. **jobs.csv**: 作业数据
-   - 字段: job_name, project_name, description, script_name, status, last_run_time
-
-2. **projects.csv**: 工程数据
-   - 字段: project_name, description
-
-3. **files.csv**: 文件数据
-   - 字段: file_path, file_type, size, last_modified
-
-4. **job_dependencies.csv**: 作业依赖关系
-   - 字段: source_job, target_job, dependency_type
-
-5. **file_dependencies.csv**: 文件依赖关系
-   - 字段: job_name, file_path, file_type
-
-## 运行导入
-
+### 1. 创建图空间
 ```bash
-python scripts/import_batch_jobs.py
+python scripts/recreate_space.py
+```
+
+### 2. 创建 Schema
+```bash
+python scripts/recreate_schema.py
+```
+
+### 3. 生成测试数据（可选）
+```bash
+python scripts/generate_mock_data.py
+```
+
+### 4. 导入数据
+```bash
+python scripts/import_mock_data.py
+```
+
+### 5. 验证数据
+```bash
+python scripts/check_space_config.py
 ```
 
 ## 数据清洗规则
@@ -114,9 +133,27 @@ python scripts/import_batch_jobs.py
 
 5. **空值处理**: 对空字段设置默认值
 
+## 常用脚本说明
+
+| 脚本 | 功能 |
+|------|------|
+| `recreate_space.py` | 创建或重建图空间 |
+| `recreate_schema.py` | 创建或重建 Schema |
+| `import_mock_data.py` | 导入测试数据 |
+| `generate_mock_data.py` | 生成测试数据 |
+| `clear_data.py` | 清理所有数据 |
+| `drop_schema.py` | 删除 Schema |
+| `check_space_config.py` | 检查空间配置 |
+
 ## 注意事项
 
 1. 确保 NebulaGraph 服务已经启动
 2. 确保网络连接正常
 3. 数据文件编码为 UTF-8
 4. 首次运行会自动创建数据库模式
+5. 后台 API 服务请使用 `nebula-backend` 项目
+
+## 相关项目
+
+- **nebula-backend**: Spring Boot 后台服务，提供 REST API
+- **nebula-frontend**: React 前端界面，提供可视化展示
