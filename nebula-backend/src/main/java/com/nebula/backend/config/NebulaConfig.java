@@ -23,7 +23,10 @@ public class NebulaConfig {
     private String username;
     private String password;
     private String space;
-    private int connectionPoolSize = 10;
+    private int connectionPoolSize = 30;
+    private int timeout = 60000;
+    private int idleTime = 0;
+    private int intervalIdle = 0;
 
     @Bean(destroyMethod = "close")
     public NebulaPool nebulaPool() {
@@ -32,10 +35,12 @@ public class NebulaConfig {
             List<HostAddress> addresses = Arrays.asList(new HostAddress(host, port));
             NebulaPoolConfig config = new NebulaPoolConfig();
             config.setMaxConnSize(connectionPoolSize);
-            config.setTimeout(60000);
-            
+            config.setTimeout(timeout);
+            config.setIdleTime(idleTime);
+            config.setIntervalIdle(intervalIdle);
+
             nebulaPool.init(addresses, config);
-            log.info("成功连接到 NebulaGraph: {}:{}", host, port);
+            log.info("成功连接到 NebulaGraph: {}:{}, 连接池大小: {}", host, port, connectionPoolSize);
         } catch (Exception e) {
             log.error("连接 NebulaGraph 失败: {}", e.getMessage());
         }

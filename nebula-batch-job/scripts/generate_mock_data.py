@@ -10,7 +10,7 @@
 关键改进：
 1. 链路结构完整：每个作业有1-3个上游依赖，形成多层级链路
 2. 跨工程依赖引用真实存在的作业名称
-3. 每个作业支持多个上游依赖
+3. 每个作业支持多个上游依赖（空格分隔）
 """
 
 import os
@@ -86,7 +86,7 @@ def generate_internal_engineering_jobs(engineer, count):
         
         upstream_count = random.randint(1, min(3, len(all_job_names)))
         upstream_jobs = random.sample(all_job_names, upstream_count)
-        upstream_job_str = ','.join(upstream_jobs)
+        upstream_job_str = ' '.join(upstream_jobs)
         
         auto_start_time = ''
         latest_start_time = ''

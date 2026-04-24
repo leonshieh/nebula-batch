@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: nebula-backend
+  mvc:
+    async:
+      request-timeout: 120000
 
 nebula:
   host: ${NEBULA_HOST:localhost}
@@ -11,8 +14,9 @@ nebula:
   username: root
   password: nebula
   space: batch_job_space
-  connection-pool-size: 10
+  connection-pool-size: 30
 
 logging:
   level:
-    com.nebula.backend: DEBUG
+    com.nebula.backend: INFO
+    com.nebula.backend.service.NebulaService: DEBUG

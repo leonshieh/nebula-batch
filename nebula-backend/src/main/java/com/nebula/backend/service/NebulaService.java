@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -32,15 +33,10 @@ public class NebulaService {
         try {
             session = nebulaPool.getSession(nebulaConfig.getUsername(), nebulaConfig.getPassword(), true);
             if (session == null) {
-                log.error("无法获取 NebulaGraph 会话");
                 throw new RuntimeException("无法获取 NebulaGraph 会话");
             }
 
-            ResultSet useResult = session.execute("USE " + nebulaConfig.getSpace());
-            if (!useResult.isSucceeded()) {
-                log.error("使用空间失败: space={}, error={}", nebulaConfig.getSpace(), useResult.getErrorMessage());
-                throw new RuntimeException("使用空间失败: " + useResult.getErrorMessage());
-            }
+            executeUseSpace(session);
 
             JobInfo targetJob = getJobInfo(session, jobName);
             if (targetJob == null) {
@@ -49,25 +45,32 @@ public class NebulaService {
             if (!projectName.equals(targetJob.getProjectName())) {
                 throw new RuntimeException("作业 " + jobName + " 不属于子系统 " + projectName + "，实际属于: " + targetJob.getProjectName());
             }
-            log.info("目标作业信息: jobName={}, projectName={}", targetJob.getJobName(), targetJob.getProjectName());
 
-            List<List<JobInfo>> upstreamPaths = findPaths(session, jobName, upstreamMaxLength, "upstream");
-            log.info("找到上游路径数量: {}", upstreamPaths.size());
+            Map<String, JobInfo> upstreamJobCache = new HashMap<>();
+            Map<String, List<String>> upstreamAdj = buildMultiStepAdjacency(
+                    session, jobName, upstreamMaxLength, "upstream", upstreamJobCache);
 
-            List<List<JobInfo>> downstreamPaths = findPaths(session, jobName, downstreamMaxLength, "downstream");
-            log.info("找到下游路径数量: {}", downstreamPaths.size());
+            Map<String, JobInfo> downstreamJobCache = new HashMap<>();
+            Map<String, List<String>> downstreamAdj = buildMultiStepAdjacency(
+                    session, jobName, downstreamMaxLength, "downstream", downstreamJobCache);
 
-            JobTraceResponse response = JobTraceResponse.builder()
+            List<List<JobInfo>> upstreamPaths = buildPathsFromAdjacency(
+                    jobName, upstreamAdj, upstreamJobCache, "upstream", upstreamMaxLength);
+            List<List<JobInfo>> downstreamPaths = buildPathsFromAdjacency(
+                    jobName, downstreamAdj, downstreamJobCache, "downstream", downstreamMaxLength);
+
+            log.info("作业链路溯源完成 - jobName={}, upstreamPaths={}, downstreamPaths={}",
+                    jobName, upstreamPaths.size(), downstreamPaths.size());
+
+            return JobTraceResponse.builder()
                     .targetJob(targetJob)
                     .upstreamPathCount(upstreamPaths.size())
                     .upstreamPaths(upstreamPaths)
                     .downstreamPathCount(downstreamPaths.size())
                     .downstreamPaths(downstreamPaths)
                     .build();
-
-            log.info("作业链路溯源完成 - jobName={}, upstreamPaths={}, downstreamPaths={}",
-                    jobName, upstreamPaths.size(), downstreamPaths.size());
-            return response;
+        } catch (RuntimeException e) {
+            throw e;
         } catch (Exception e) {
             log.error("溯源作业链路异常 - jobName={}, error={}", jobName, e.getMessage(), e);
             throw new RuntimeException("溯源作业链路失败: " + e.getMessage(), e);
@@ -78,48 +81,252 @@ public class NebulaService {
         }
     }
 
+    private Map<String, List<String>> buildMultiStepAdjacency(
+            Session session, String startJob, int maxDepth, String direction,
+            Map<String, JobInfo> jobCache) {
+        Map<String, List<String>> adjacency = new HashMap<>();
+        Set<String> currentLayer = new HashSet<>();
+        currentLayer.add(startJob);
+        Set<String> visited = new HashSet<>();
+        visited.add(startJob);
+
+        JobInfo startInfo = getJobInfo(session, startJob);
+        if (startInfo != null) {
+            jobCache.put(startJob, startInfo);
+        }
+
+        for (int step = 0; step < maxDepth; step++) {
+            if (currentLayer.isEmpty()) {
+                break;
+            }
+
+            Map<String, List<String>> layerNeighbors = batchGetNeighbors(session, currentLayer, direction);
+            Set<String> nextLayer = new HashSet<>();
+
+            for (Map.Entry<String, List<String>> entry : layerNeighbors.entrySet()) {
+                String job = entry.getKey();
+                List<String> neighbors = entry.getValue();
+                adjacency.put(job, neighbors);
+                for (String neighbor : neighbors) {
+                    if (!visited.contains(neighbor)) {
+                        nextLayer.add(neighbor);
+                        visited.add(neighbor);
+                    }
+                }
+            }
+
+            if (!nextLayer.isEmpty()) {
+                batchFetchJobInfo(session, nextLayer, jobCache);
+            }
+
+            currentLayer = nextLayer;
+        }
+
+        return adjacency;
+    }
+
+    private Map<String, List<String>> batchGetNeighbors(Session session, Set<String> jobNames, String direction) {
+        Map<String, List<String>> result = new HashMap<>();
+        if (jobNames == null || jobNames.isEmpty()) {
+            return result;
+        }
+
+        try {
+            String vertexList = jobNames.stream()
+                    .map(name -> "\"" + name + "\"")
+                    .collect(Collectors.joining(", "));
+
+            String query;
+            if ("upstream".equals(direction)) {
+                query = String.format(
+                        "GO FROM %s OVER DEPENDS_ON_JOB REVERSELY YIELD id($^) AS src, id($$) AS dst",
+                        vertexList);
+            } else {
+                query = String.format(
+                        "GO FROM %s OVER DEPENDS_ON_JOB YIELD id($^) AS src, id($$) AS dst",
+                        vertexList);
+            }
+
+            ResultSet rs = session.execute(query);
+            if (rs.isSucceeded()) {
+                for (int i = 0; i < rs.rowsSize(); i++) {
+                    ResultSet.Record record = rs.rowValues(i);
+                    String src = getStringValue(record, "src");
+                    String dst = getStringValue(record, "dst");
+                    if (src != null && dst != null && !dst.equals(src)) {
+                        result.computeIfAbsent(src, k -> new ArrayList<>()).add(dst);
+                    }
+                }
+            } else {
+                log.warn("批量获取邻居失败: direction={}, error={}", direction, rs.getErrorMessage());
+            }
+        } catch (IOErrorException e) {
+            log.error("批量获取邻居IO异常: direction={}, error={}", direction, e.getMessage());
+        }
+
+        return result;
+    }
+
+    private void batchFetchJobInfo(Session session, Set<String> jobNames, Map<String, JobInfo> cache) {
+        if (jobNames == null || jobNames.isEmpty()) {
+            return;
+        }
+
+        Set<String> uncached = jobNames.stream()
+                .filter(name -> !cache.containsKey(name))
+                .collect(Collectors.toSet());
+        if (uncached.isEmpty()) {
+            return;
+        }
+
+        try {
+            String vertexList = uncached.stream()
+                    .map(name -> "\"" + name + "\"")
+                    .collect(Collectors.joining(", "));
+
+            String query = String.format(
+                    "FETCH PROP ON job %s YIELD job.job_name, job.project_name, job.script_name, " +
+                    "job.status, job.auto_start_time, job.latest_start_time, job.latest_end_time, id(vertex) AS vid",
+                    vertexList);
+
+            ResultSet rs = session.execute(query);
+            if (rs.isSucceeded()) {
+                for (int i = 0; i < rs.rowsSize(); i++) {
+                    ResultSet.Record record = rs.rowValues(i);
+                    String vid = getStringValue(record, "vid");
+                    String jobNameProp = getStringValue(record, "job.job_name");
+                    if (jobNameProp == null || jobNameProp.isEmpty()) {
+                        jobNameProp = vid;
+                    }
+                    if (vid != null) {
+                        cache.put(vid, JobInfo.builder()
+                                .jobName(jobNameProp)
+                                .projectName(getStringValue(record, "job.project_name"))
+                                .scriptName(getStringValue(record, "job.script_name"))
+                                .status(getStringValue(record, "job.status"))
+                                .autoStartTime(getStringValue(record, "job.auto_start_time"))
+                                .latestStartTime(getStringValue(record, "job.latest_start_time"))
+                                .latestEndTime(getStringValue(record, "job.latest_end_time"))
+                                .build());
+                    }
+                }
+            } else {
+                log.warn("批量获取作业属性失败: error={}", rs.getErrorMessage());
+                for (String name : uncached) {
+                    JobInfo info = getJobInfo(session, name);
+                    if (info != null) {
+                        cache.put(name, info);
+                    }
+                }
+            }
+        } catch (IOErrorException e) {
+            log.error("批量获取作业属性IO异常: error={}", e.getMessage());
+            for (String name : uncached) {
+                JobInfo info = getJobInfo(session, name);
+                if (info != null) {
+                    cache.put(name, info);
+                }
+            }
+        }
+    }
+
+    private List<List<JobInfo>> buildPathsFromAdjacency(
+            String startJob, Map<String, List<String>> adjacency,
+            Map<String, JobInfo> jobCache, String direction, int maxDepth) {
+        List<List<JobInfo>> paths = new ArrayList<>();
+        List<String> currentPath = new ArrayList<>();
+        Set<String> visited = new HashSet<>();
+        visited.add(startJob);
+
+        buildPathsDFS(startJob, adjacency, jobCache, currentPath, paths, visited, maxDepth, 0);
+
+        if ("upstream".equals(direction)) {
+            List<List<JobInfo>> reversedPaths = new ArrayList<>();
+            for (List<JobInfo> path : paths) {
+                List<JobInfo> reversed = new ArrayList<>(path);
+                Collections.reverse(reversed);
+                reversedPaths.add(reversed);
+            }
+            return reversedPaths;
+        }
+        return paths;
+    }
+
+    private void buildPathsDFS(String currentJob, Map<String, List<String>> adjacency,
+                               Map<String, JobInfo> jobCache, List<String> currentPath,
+                               List<List<JobInfo>> paths, Set<String> visited,
+                               int maxDepth, int depth) {
+        JobInfo jobInfo = jobCache.get(currentJob);
+        if (jobInfo == null) {
+            return;
+        }
+        currentPath.add(currentJob);
+
+        List<String> neighbors = adjacency.get(currentJob);
+        if (neighbors == null || neighbors.isEmpty() || depth >= maxDepth) {
+            List<JobInfo> path = new ArrayList<>();
+            for (String name : currentPath) {
+                JobInfo info = jobCache.get(name);
+                if (info != null) {
+                    path.add(info);
+                }
+            }
+            if (!path.isEmpty()) {
+                paths.add(path);
+            }
+        } else {
+            boolean hasUnvisited = false;
+            for (String neighbor : neighbors) {
+                if (!visited.contains(neighbor)) {
+                    hasUnvisited = true;
+                    visited.add(neighbor);
+                    buildPathsDFS(neighbor, adjacency, jobCache, currentPath, paths, visited, maxDepth, depth + 1);
+                    visited.remove(neighbor);
+                }
+            }
+            if (!hasUnvisited) {
+                List<JobInfo> path = new ArrayList<>();
+                for (String name : currentPath) {
+                    JobInfo info = jobCache.get(name);
+                    if (info != null) {
+                        path.add(info);
+                    }
+                }
+                if (!path.isEmpty()) {
+                    paths.add(path);
+                }
+            }
+        }
+
+        currentPath.remove(currentPath.size() - 1);
+    }
+
     public List<JobInfo> getAllJobsInSubsystem(String projectName) {
-        List<JobInfo> jobs = new ArrayList<>();
         Session session = null;
         try {
             session = nebulaPool.getSession(nebulaConfig.getUsername(), nebulaConfig.getPassword(), true);
             if (session == null) {
-                return jobs;
+                return new ArrayList<>();
             }
 
-            ResultSet useResult = session.execute("USE " + nebulaConfig.getSpace());
-            if (!useResult.isSucceeded()) {
-                return jobs;
+            executeUseSpace(session);
+
+            Set<String> jobIds = getJobIdsByProject(session, projectName);
+            if (jobIds.isEmpty()) {
+                return new ArrayList<>();
             }
 
-            String goQuery = String.format(
-                    "GO FROM \"%s\" OVER BELONGS_TO REVERSELY YIELD id($$) AS job_id",
-                    projectName
-            );
-            ResultSet goResult = session.execute(goQuery);
-            if (!goResult.isSucceeded()) {
-                log.error("查询子系统作业失败: projectName={}, error={}", projectName, goResult.getErrorMessage());
-                return jobs;
-            }
-
-            for (int i = 0; i < goResult.rowsSize(); i++) {
-                ResultSet.Record record = goResult.rowValues(i);
-                String jobId = getStringValue(record, "job_id");
-                if (jobId != null && !jobId.isEmpty()) {
-                    JobInfo job = getJobInfo(session, jobId);
-                    if (job != null) {
-                        jobs.add(job);
-                    }
-                }
-            }
+            Map<String, JobInfo> cache = new HashMap<>();
+            batchFetchJobInfo(session, jobIds, cache);
+            return new ArrayList<>(cache.values());
         } catch (Exception e) {
             log.error("获取子系统作业失败: {}", e.getMessage(), e);
+            return new ArrayList<>();
         } finally {
             if (session != null) {
                 session.release();
             }
         }
-        return jobs;
     }
 
     public Map<String, Object> getAllEdgesInSubsystem(String projectName) {
@@ -133,24 +340,38 @@ public class NebulaService {
                 return result;
             }
 
-            ResultSet useResult = session.execute("USE " + nebulaConfig.getSpace());
-            if (!useResult.isSucceeded()) {
+            executeUseSpace(session);
+
+            Set<String> jobIds = getJobIdsByProject(session, projectName);
+            if (jobIds.isEmpty()) {
                 result.put("edges", edges);
                 return result;
             }
 
-            Set<String> jobIds = new HashSet<>();
+            edges = batchQueryEdges(session, jobIds);
+            result.put("edges", edges);
+        } catch (Exception e) {
+            log.error("获取子系统依赖关系失败: {}", e.getMessage(), e);
+            result.put("edges", edges);
+        } finally {
+            if (session != null) {
+                session.release();
+            }
+        }
+        return result;
+    }
+
+    private Set<String> getJobIdsByProject(Session session, String projectName) {
+        Set<String> jobIds = new HashSet<>();
+        try {
             String goQuery = String.format(
                     "GO FROM \"%s\" OVER BELONGS_TO REVERSELY YIELD id($$) AS job_id",
-                    projectName
-            );
+                    projectName);
             ResultSet goResult = session.execute(goQuery);
             if (!goResult.isSucceeded()) {
                 log.error("查询子系统作业失败: projectName={}, error={}", projectName, goResult.getErrorMessage());
-                result.put("edges", edges);
-                return result;
+                return jobIds;
             }
-
             for (int i = 0; i < goResult.rowsSize(); i++) {
                 ResultSet.Record record = goResult.rowValues(i);
                 String jobId = getStringValue(record, "job_id");
@@ -158,35 +379,48 @@ public class NebulaService {
                     jobIds.add(jobId);
                 }
             }
+        } catch (IOErrorException e) {
+            log.error("查询子系统作业IO异常: {}", e.getMessage());
+        }
+        return jobIds;
+    }
 
-            for (String jobId : jobIds) {
-                String edgeQuery = String.format(
-                        "GO FROM \"%s\" OVER DEPENDS_ON_JOB YIELD id($$) AS target",
-                        jobId
-                );
-                ResultSet edgeResult = session.execute(edgeQuery);
-                if (edgeResult.isSucceeded()) {
-                    for (int i = 0; i < edgeResult.rowsSize(); i++) {
-                        ResultSet.Record record = edgeResult.rowValues(i);
-                        String target = getStringValue(record, "target");
-                        if (target != null && !target.isEmpty()) {
-                            Map<String, String> edge = new HashMap<>();
-                            edge.put("source", jobId);
-                            edge.put("target", target);
-                            edges.add(edge);
-                        }
+    private List<Map<String, String>> batchQueryEdges(Session session, Set<String> jobIds) {
+        List<Map<String, String>> edges = new ArrayList<>();
+        if (jobIds == null || jobIds.isEmpty()) {
+            return edges;
+        }
+
+        try {
+            String vertexList = jobIds.stream()
+                    .map(name -> "\"" + name + "\"")
+                    .collect(Collectors.joining(", "));
+
+            String query = String.format(
+                    "GO FROM %s OVER DEPENDS_ON_JOB YIELD id($^) AS src, id($$) AS dst",
+                    vertexList);
+
+            ResultSet rs = session.execute(query);
+            if (rs.isSucceeded()) {
+                for (int i = 0; i < rs.rowsSize(); i++) {
+                    ResultSet.Record record = rs.rowValues(i);
+                    String src = getStringValue(record, "src");
+                    String dst = getStringValue(record, "dst");
+                    if (src != null && dst != null) {
+                        Map<String, String> edge = new HashMap<>();
+                        edge.put("source", src);
+                        edge.put("target", dst);
+                        edges.add(edge);
                     }
                 }
+            } else {
+                log.warn("批量查询边失败: error={}", rs.getErrorMessage());
             }
-        } catch (Exception e) {
-            log.error("获取子系统依赖关系失败: {}", e.getMessage(), e);
-        } finally {
-            if (session != null) {
-                session.release();
-            }
+        } catch (IOErrorException e) {
+            log.error("批量查询边IO异常: {}", e.getMessage());
         }
-        result.put("edges", edges);
-        return result;
+
+        return edges;
     }
 
     private JobInfo getJobInfo(Session session, String jobName) {
@@ -194,8 +428,7 @@ public class NebulaService {
             String query = String.format(
                     "FETCH PROP ON job \"%s\" YIELD job.job_name, job.project_name, job.script_name, job.status, " +
                     "job.auto_start_time, job.latest_start_time, job.latest_end_time",
-                    jobName
-            );
+                    jobName);
             ResultSet result = session.execute(query);
             if (result.isSucceeded() && result.rowsSize() > 0) {
                 ResultSet.Record record = result.rowValues(0);
@@ -203,7 +436,6 @@ public class NebulaService {
                 if (jobNameProp == null || jobNameProp.isEmpty()) {
                     jobNameProp = jobName;
                 }
-
                 return JobInfo.builder()
                         .jobName(jobNameProp)
                         .projectName(getStringValue(record, "job.project_name"))
@@ -224,91 +456,15 @@ public class NebulaService {
         }
     }
 
-    private List<List<JobInfo>> findPaths(Session session, String startJob, int maxDepth, String direction) {
-        List<List<JobInfo>> paths = new ArrayList<>();
-        Set<String> visited = new HashSet<>();
-        dfs(session, startJob, new ArrayList<>(), 0, maxDepth, direction, visited, paths);
-
-        if ("upstream".equals(direction)) {
-            List<List<JobInfo>> reversedPaths = new ArrayList<>();
-            for (List<JobInfo> path : paths) {
-                List<JobInfo> reversed = new ArrayList<>(path);
-                Collections.reverse(reversed);
-                reversedPaths.add(reversed);
-            }
-            return reversedPaths;
-        }
-        return paths;
-    }
-
-    private void dfs(Session session, String currentJob, List<JobInfo> currentPath,
-                     int depth, int maxDepth, String direction, Set<String> visited,
-                     List<List<JobInfo>> paths) {
-        if (depth > maxDepth || visited.contains(currentJob)) {
-            return;
-        }
-
-        visited.add(currentJob);
-        JobInfo jobInfo = getJobInfo(session, currentJob);
-        if (jobInfo == null) {
-            visited.remove(currentJob);
-            return;
-        }
-        currentPath.add(jobInfo);
-
-        List<String> neighbors = getNeighbors(session, currentJob, direction);
-        boolean hasNeighbors = !neighbors.isEmpty();
-
-        if (!hasNeighbors || depth == maxDepth) {
-            if (!currentPath.isEmpty()) {
-                paths.add(new ArrayList<>(currentPath));
-            }
-        } else {
-            for (String neighbor : neighbors) {
-                if (!visited.contains(neighbor)) {
-                    dfs(session, neighbor, new ArrayList<>(currentPath), depth + 1,
-                            maxDepth, direction, new HashSet<>(visited), paths);
-                }
-            }
-        }
-
-        visited.remove(currentJob);
-    }
-
-    private List<String> getNeighbors(Session session, String jobName, String direction) {
-        List<String> neighbors = new ArrayList<>();
+    private void executeUseSpace(Session session) {
         try {
-            String query;
-            if ("upstream".equals(direction)) {
-                query = String.format(
-                        "GO FROM \"%s\" OVER DEPENDS_ON_JOB REVERSELY YIELD id($$) AS upstream_job",
-                        jobName
-                );
-            } else {
-                query = String.format(
-                        "GO FROM \"%s\" OVER DEPENDS_ON_JOB YIELD id($$) AS downstream_job",
-                        jobName
-                );
-            }
-
-            ResultSet result = session.execute(query);
-            if (result.isSucceeded()) {
-                String colName = "upstream".equals(direction) ? "upstream_job" : "downstream_job";
-                for (int i = 0; i < result.rowsSize(); i++) {
-                    ResultSet.Record record = result.rowValues(i);
-                    String neighbor = getStringValue(record, colName);
-                    if (neighbor != null && !neighbor.isEmpty() && !neighbor.equals(jobName)) {
-                        neighbors.add(neighbor);
-                    }
-                }
-                log.debug("获取 {} 邻居: jobName={}, count={}, query={}", direction, jobName, neighbors.size(), query);
-            } else {
-                log.warn("获取 {} 邻居失败: jobName={}, error={}, query={}", direction, jobName, result.getErrorMessage(), query);
+            ResultSet useResult = session.execute("USE " + nebulaConfig.getSpace());
+            if (!useResult.isSucceeded()) {
+                throw new RuntimeException("使用空间失败: " + useResult.getErrorMessage());
             }
         } catch (IOErrorException e) {
-            log.error("获取邻居节点 IO 异常: jobName={}, direction={}, error={}", jobName, direction, e.getMessage());
+            throw new RuntimeException("使用空间失败: " + e.getMessage(), e);
         }
-        return neighbors;
     }
 
     private String getStringValue(ResultSet.Record record, String fieldName) {
@@ -349,60 +505,63 @@ public class NebulaService {
             }
         }
 
-        List<GraphEdge> edges = queryEdgesBetweenNodes(new ArrayList<>(allJobNames));
-
-        GraphData graphData = GraphData.builder()
-                .nodes(new ArrayList<>(nodeMap.values()))
-                .edges(edges)
-                .build();
-
-        log.info("作业拓扑图数据生成完成 - nodes={}, edges={}", nodeMap.size(), edges.size());
-        return graphData;
-    }
-
-    private List<GraphEdge> queryEdgesBetweenNodes(List<String> jobNames) {
-        List<GraphEdge> edges = new ArrayList<>();
         Session session = null;
-
         try {
             session = nebulaPool.getSession(nebulaConfig.getUsername(), nebulaConfig.getPassword(), true);
-            if (session == null) {
-                return edges;
-            }
-
-            ResultSet useResult = session.execute("USE " + nebulaConfig.getSpace());
-            if (!useResult.isSucceeded()) {
-                return edges;
-            }
-
-            for (String jobName : jobNames) {
-                String query = String.format(
-                        "GO FROM \"%s\" OVER DEPENDS_ON_JOB YIELD id($$) AS target",
-                        jobName
-                );
-                ResultSet result = session.execute(query);
-                if (result.isSucceeded()) {
-                    for (int i = 0; i < result.rowsSize(); i++) {
-                        ResultSet.Record record = result.rowValues(i);
-                        String target = getStringValue(record, "target");
-                        if (target != null && !target.isEmpty() && jobNames.contains(target)) {
-                            edges.add(GraphEdge.builder()
-                                    .source(jobName)
-                                    .target(target)
-                                    .type("DEPENDS_ON_JOB")
-                                    .build());
-                        }
-                    }
-                } else {
-                    log.warn("查询边失败: source={}, error={}", jobName, result.getErrorMessage());
-                }
+            if (session != null) {
+                executeUseSpace(session);
+                List<GraphEdge> edges = batchQueryGraphEdges(session, allJobNames);
+                return GraphData.builder()
+                        .nodes(new ArrayList<>(nodeMap.values()))
+                        .edges(edges)
+                        .build();
             }
         } catch (Exception e) {
-            log.error("查询边异常: {}", e.getMessage());
+            log.error("查询拓扑图边异常: {}", e.getMessage());
         } finally {
             if (session != null) {
                 session.release();
             }
+        }
+
+        return GraphData.builder()
+                .nodes(new ArrayList<>(nodeMap.values()))
+                .edges(new ArrayList<>())
+                .build();
+    }
+
+    private List<GraphEdge> batchQueryGraphEdges(Session session, Set<String> jobNames) {
+        List<GraphEdge> edges = new ArrayList<>();
+        if (jobNames == null || jobNames.isEmpty()) {
+            return edges;
+        }
+
+        try {
+            String vertexList = jobNames.stream()
+                    .map(name -> "\"" + name + "\"")
+                    .collect(Collectors.joining(", "));
+
+            String query = String.format(
+                    "GO FROM %s OVER DEPENDS_ON_JOB YIELD id($^) AS src, id($$) AS dst",
+                    vertexList);
+
+            ResultSet rs = session.execute(query);
+            if (rs.isSucceeded()) {
+                for (int i = 0; i < rs.rowsSize(); i++) {
+                    ResultSet.Record record = rs.rowValues(i);
+                    String src = getStringValue(record, "src");
+                    String dst = getStringValue(record, "dst");
+                    if (src != null && dst != null && jobNames.contains(dst)) {
+                        edges.add(GraphEdge.builder()
+                                .source(src)
+                                .target(dst)
+                                .type("DEPENDS_ON_JOB")
+                                .build());
+                    }
+                }
+            }
+        } catch (IOErrorException e) {
+            log.error("批量查询图边IO异常: {}", e.getMessage());
         }
 
         return edges;
@@ -411,75 +570,63 @@ public class NebulaService {
     public GraphData getSubsystemGraphData(String projectName) {
         log.info("开始生成子系统拓扑图数据 - projectName={}", projectName);
 
-        Map<String, GraphNode> nodeMap = new HashMap<>();
-        List<GraphEdge> graphEdges = new ArrayList<>();
         Session session = null;
-
         try {
             session = nebulaPool.getSession(nebulaConfig.getUsername(), nebulaConfig.getPassword(), true);
             if (session == null) {
-                log.error("无法获取 NebulaGraph 会话");
                 return GraphData.builder().build();
             }
 
-            ResultSet useResult = session.execute("USE " + nebulaConfig.getSpace());
-            if (!useResult.isSucceeded()) {
-                log.error("使用空间失败: {}", useResult.getErrorMessage());
-                return GraphData.builder().build();
-            }
+            executeUseSpace(session);
 
-            Set<String> allJobIds = new HashSet<>();
-
-            String goQuery = String.format(
-                    "GO FROM \"%s\" OVER BELONGS_TO REVERSELY YIELD id($$) AS job_id",
-                    projectName
-            );
-            ResultSet goResult = session.execute(goQuery);
-            if (!goResult.isSucceeded()) {
-                log.error("查询子系统作业失败: projectName={}, error={}", projectName, goResult.getErrorMessage());
-                throw new RuntimeException("子系统不存在或查询失败: " + projectName);
-            }
-
-            for (int i = 0; i < goResult.rowsSize(); i++) {
-                ResultSet.Record record = goResult.rowValues(i);
-                String jobId = getStringValue(record, "job_id");
-                if (jobId != null && !jobId.isEmpty()) {
-                    allJobIds.add(jobId);
-                }
-            }
-
+            Set<String> allJobIds = getJobIdsByProject(session, projectName);
             if (allJobIds.isEmpty()) {
                 throw new RuntimeException("子系统不存在: " + projectName);
             }
 
             log.info("子系统 {} 找到 {} 个作业节点", projectName, allJobIds.size());
 
-            for (String jobId : allJobIds) {
-                JobInfo job = getJobInfo(session, jobId);
-                if (job != null) {
-                    addNodeIfNotExists(nodeMap, job);
-                }
+            Map<String, JobInfo> jobCache = new HashMap<>();
+            batchFetchJobInfo(session, allJobIds, jobCache);
 
-                String query = String.format(
-                        "GO FROM \"%s\" OVER DEPENDS_ON_JOB YIELD id($$) AS target",
-                        jobId
-                );
-                ResultSet result = session.execute(query);
-                if (result.isSucceeded()) {
-                    for (int i = 0; i < result.rowsSize(); i++) {
-                        ResultSet.Record record = result.rowValues(i);
-                        String target = getStringValue(record, "target");
-                        if (target != null && !target.isEmpty()) {
+            Map<String, GraphNode> nodeMap = new HashMap<>();
+            for (JobInfo job : jobCache.values()) {
+                addNodeIfNotExists(nodeMap, job);
+            }
+
+            List<GraphEdge> graphEdges = new ArrayList<>();
+            try {
+                String vertexList = allJobIds.stream()
+                        .map(name -> "\"" + name + "\"")
+                        .collect(Collectors.joining(", "));
+
+                String edgeQuery = String.format(
+                        "GO FROM %s OVER DEPENDS_ON_JOB YIELD id($^) AS src, id($$) AS dst",
+                        vertexList);
+
+                ResultSet edgeResult = session.execute(edgeQuery);
+                if (edgeResult.isSucceeded()) {
+                    for (int i = 0; i < edgeResult.rowsSize(); i++) {
+                        ResultSet.Record record = edgeResult.rowValues(i);
+                        String src = getStringValue(record, "src");
+                        String dst = getStringValue(record, "dst");
+                        if (src != null && dst != null) {
                             graphEdges.add(GraphEdge.builder()
-                                    .source(jobId)
-                                    .target(target)
+                                    .source(src)
+                                    .target(dst)
                                     .type("DEPENDS_ON_JOB")
                                     .build());
                         }
                     }
                 }
+            } catch (IOErrorException e) {
+                log.error("查询子系统边IO异常: {}", e.getMessage());
             }
 
+            return GraphData.builder()
+                    .nodes(new ArrayList<>(nodeMap.values()))
+                    .edges(graphEdges)
+                    .build();
         } catch (RuntimeException e) {
             throw e;
         } catch (Exception e) {
@@ -490,14 +637,6 @@ public class NebulaService {
                 session.release();
             }
         }
-
-        GraphData graphData = GraphData.builder()
-                .nodes(new ArrayList<>(nodeMap.values()))
-                .edges(graphEdges)
-                .build();
-
-        log.info("子系统拓扑图数据生成完成 - nodes={}, edges={}", nodeMap.size(), graphEdges.size());
-        return graphData;
     }
 
     private void addNodeIfNotExists(Map<String, GraphNode> nodeMap, JobInfo job) {
@@ -525,48 +664,42 @@ public class NebulaService {
         try {
             session = nebulaPool.getSession(nebulaConfig.getUsername(), nebulaConfig.getPassword(), true);
             if (session == null) {
-                log.error("无法获取 NebulaGraph 会话");
                 return emptyResponse(request);
             }
 
-            ResultSet useResult = session.execute("USE " + nebulaConfig.getSpace());
-            if (!useResult.isSucceeded()) {
-                log.error("使用空间失败: {}", useResult.getErrorMessage());
-                return emptyResponse(request);
-            }
+            executeUseSpace(session);
 
-            List<JobInfo> allJobs;
+            Map<String, JobInfo> jobCache = new HashMap<>();
 
             if (request.getProjectName() != null && !request.getProjectName().isBlank()) {
-                String goQuery = String.format(
-                        "GO FROM \"%s\" OVER BELONGS_TO REVERSELY YIELD id($$) AS job_id",
-                        request.getProjectName()
-                );
-                ResultSet goResult = session.execute(goQuery);
-                if (!goResult.isSucceeded()) {
-                    throw new RuntimeException("子系统不存在: " + request.getProjectName());
-                }
-                if (goResult.rowsSize() == 0) {
+                Set<String> jobIds = getJobIdsByProject(session, request.getProjectName());
+                if (jobIds.isEmpty()) {
                     return emptyResponse(request);
                 }
-
-                allJobs = new ArrayList<>();
-                for (int i = 0; i < goResult.rowsSize(); i++) {
-                    ResultSet.Record record = goResult.rowValues(i);
-                    String jobId = getStringValue(record, "job_id");
-                    if (jobId != null && !jobId.isEmpty()) {
-                        JobInfo job = getJobInfo(session, jobId);
-                        if (job != null) {
-                            allJobs.add(job);
+                batchFetchJobInfo(session, jobIds, jobCache);
+            } else {
+                Set<String> projectNames = new HashSet<>();
+                try {
+                    ResultSet projects = session.execute(
+                            "MATCH (p:project) RETURN id(p) AS project_name LIMIT 100");
+                    if (projects.isSucceeded()) {
+                        for (int i = 0; i < projects.rowsSize(); i++) {
+                            String pn = getStringValue(projects.rowValues(i), "project_name");
+                            if (pn != null && !pn.isEmpty()) projectNames.add(pn);
                         }
                     }
+                } catch (IOErrorException e) {
+                    log.warn("获取工程列表失败: {}", e.getMessage());
                 }
-            } else {
-                allJobs = getAllProjectJobs(session);
+
+                for (String projectName : projectNames) {
+                    Set<String> jobIds = getJobIdsByProject(session, projectName);
+                    batchFetchJobInfo(session, jobIds, jobCache);
+                }
             }
 
+            List<JobInfo> allJobs = new ArrayList<>(jobCache.values());
             List<JobInfo> filtered = filterByJobName(allJobs, request.getJobName());
-
             sortJobs(filtered, request.getSortBy(), request.getSortOrder());
 
             long total = filtered.size();
@@ -575,18 +708,13 @@ public class NebulaService {
             int end = Math.min(offset + request.getPageSize(), filtered.size());
             List<JobInfo> pagedJobs = offset < end ? filtered.subList(offset, end) : new ArrayList<>();
 
-            JobSearchResponse response = JobSearchResponse.builder()
+            return JobSearchResponse.builder()
                     .jobs(pagedJobs)
                     .total(total)
                     .page(request.getPage())
                     .pageSize(request.getPageSize())
                     .totalPages(totalPages)
                     .build();
-
-            log.info("作业检索完成 - total={}, page={}, totalPages={}, returned={}",
-                    total, request.getPage(), totalPages, pagedJobs.size());
-            return response;
-
         } catch (RuntimeException e) {
             throw e;
         } catch (Exception e) {
@@ -599,56 +727,14 @@ public class NebulaService {
         }
     }
 
-    private List<JobInfo> getAllProjectJobs(Session session) {
-        List<JobInfo> jobs = new ArrayList<>();
-        try {
-            Set<String> projectNames = new HashSet<>();
-            ResultSet projects = session.execute(
-                    "MATCH (p:project) RETURN id(p) AS project_name LIMIT 100"
-            );
-            if (projects.isSucceeded()) {
-                for (int i = 0; i < projects.rowsSize(); i++) {
-                    String pn = getStringValue(projects.rowValues(i), "project_name");
-                    if (pn != null && !pn.isEmpty()) projectNames.add(pn);
-                }
-            }
-
-            for (String projectName : projectNames) {
-                String goQuery = String.format(
-                        "GO FROM \"%s\" OVER BELONGS_TO REVERSELY YIELD id($$) AS job_id",
-                        projectName
-                );
-                ResultSet goResult = session.execute(goQuery);
-                if (goResult.isSucceeded()) {
-                    for (int i = 0; i < goResult.rowsSize(); i++) {
-                        String jobId = getStringValue(goResult.rowValues(i), "job_id");
-                        if (jobId != null && !jobId.isEmpty()) {
-                            JobInfo job = getJobInfo(session, jobId);
-                            if (job != null) {
-                                jobs.add(job);
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (Exception e) {
-            log.warn("获取所有作业失败: {}", e.getMessage());
-        }
-        return jobs;
-    }
-
     private List<JobInfo> filterByJobName(List<JobInfo> jobs, String keyword) {
         if (keyword == null || keyword.isBlank()) {
             return new ArrayList<>(jobs);
         }
         String lowerKeyword = keyword.toLowerCase();
-        List<JobInfo> result = new ArrayList<>();
-        for (JobInfo job : jobs) {
-            if (job.getJobName() != null && job.getJobName().toLowerCase().contains(lowerKeyword)) {
-                result.add(job);
-            }
-        }
-        return result;
+        return jobs.stream()
+                .filter(job -> job.getJobName() != null && job.getJobName().toLowerCase().contains(lowerKeyword))
+                .collect(Collectors.toList());
     }
 
     private void sortJobs(List<JobInfo> jobs, String sortBy, String sortOrder) {
