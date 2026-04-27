@@ -14,6 +14,9 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.io.ByteArrayOutputStream;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -132,5 +135,61 @@ public class BatchJobController {
 
         JobSearchResponse response = nebulaService.searchJobs(request);
         return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/jobs/export/csv")
+    public ResponseEntity<byte[]> exportJobsCsv(@RequestBody JobSearchRequest request) {
+        log.info("导出作业CSV: projectName={}, jobName={}, sortBy={}, sortOrder={}",
+                request.getProjectName(), request.getJobName(),
+                request.getSortBy(), request.getSortOrder());
+
+        List<JobInfo> jobs = nebulaService.searchAllJobs(request);
+
+        try {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            OutputStreamWriter writer = new OutputStreamWriter(baos, StandardCharsets.UTF_8);
+
+            writer.write("\uFEFF");
+            writer.write("作业名称,子系统名称,脚本名称,状态,自动启动时间,最近启动时间,最近结束时间\n");
+
+            for (JobInfo job : jobs) {
+                writer.write(String.format("%s,%s,%s,%s,%s,%s,%s\n",
+                        escapeCsv(job.getJobName()),
+                        escapeCsv(job.getProjectName()),
+                        escapeCsv(job.getScriptName()),
+                        escapeCsv(job.getStatus()),
+                        escapeCsv(job.getAutoStartTime()),
+                        escapeCsv(job.getLatestStartTime()),
+                        escapeCsv(job.getLatestEndTime())
+                ));
+            }
+            writer.flush();
+
+            String filename;
+            if (request.getProjectName() != null && !request.getProjectName().isBlank()) {
+                filename = request.getProjectName() + "_jobs.csv";
+            } else {
+                filename = "all_jobs.csv";
+            }
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.parseMediaType("text/csv; charset=UTF-8"));
+            headers.set(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"");
+
+            return ResponseEntity.ok()
+                    .headers(headers)
+                    .body(baos.toByteArray());
+        } catch (Exception e) {
+            log.error("导出CSV失败: {}", e.getMessage(), e);
+            throw new RuntimeException("导出CSV失败: " + e.getMessage(), e);
+        }
+    }
+
+    private String escapeCsv(String value) {
+        if (value == null) return "";
+        if (value.contains(",") || value.contains("\"") || value.contains("\n")) {
+            return "\"" + value.replace("\"", "\"\"") + "\"";
+        }
+        return value;
     }
 }

@@ -762,4 +762,64 @@ public class NebulaService {
                 .totalPages(0)
                 .build();
     }
+
+    public List<JobInfo> searchAllJobs(JobSearchRequest request) {
+        log.info("导出全部检索作业 - projectName={}, jobName={}, sortBy={}, sortOrder={}",
+                request.getProjectName(), request.getJobName(),
+                request.getSortBy(), request.getSortOrder());
+
+        Session session = null;
+        try {
+            session = nebulaPool.getSession(nebulaConfig.getUsername(), nebulaConfig.getPassword(), true);
+            if (session == null) {
+                return new ArrayList<>();
+            }
+
+            executeUseSpace(session);
+
+            Map<String, JobInfo> jobCache = new HashMap<>();
+
+            if (request.getProjectName() != null && !request.getProjectName().isBlank()) {
+                Set<String> jobIds = getJobIdsByProject(session, request.getProjectName());
+                if (jobIds.isEmpty()) {
+                    return new ArrayList<>();
+                }
+                batchFetchJobInfo(session, jobIds, jobCache);
+            } else {
+                Set<String> projectNames = new HashSet<>();
+                try {
+                    ResultSet projects = session.execute(
+                            "MATCH (p:project) RETURN id(p) AS project_name LIMIT 100");
+                    if (projects.isSucceeded()) {
+                        for (int i = 0; i < projects.rowsSize(); i++) {
+                            String pn = getStringValue(projects.rowValues(i), "project_name");
+                            if (pn != null && !pn.isEmpty()) projectNames.add(pn);
+                        }
+                    }
+                } catch (IOErrorException e) {
+                    log.warn("获取工程列表失败: {}", e.getMessage());
+                }
+
+                for (String projectName : projectNames) {
+                    Set<String> jobIds = getJobIdsByProject(session, projectName);
+                    batchFetchJobInfo(session, jobIds, jobCache);
+                }
+            }
+
+            List<JobInfo> allJobs = new ArrayList<>(jobCache.values());
+            List<JobInfo> filtered = filterByJobName(allJobs, request.getJobName());
+            sortJobs(filtered, request.getSortBy(), request.getSortOrder());
+
+            return filtered;
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("导出检索作业异常: {}", e.getMessage(), e);
+            throw new RuntimeException("导出检索作业失败: " + e.getMessage(), e);
+        } finally {
+            if (session != null) {
+                session.release();
+            }
+        }
+    }
 }

@@ -48,6 +48,13 @@ export const batchJobApi = {
     const response = await api.post('/jobs/search', data);
     return response.data;
   },
+
+  exportJobsCsv: async (data) => {
+    const response = await api.post('/jobs/export/csv', data, {
+      responseType: 'blob',
+    });
+    return response;
+  },
 };
 
 export default api;

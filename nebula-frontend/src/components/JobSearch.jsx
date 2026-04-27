@@ -13,6 +13,7 @@ function JobSearch() {
   });
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState(null);
 
   const handleInputChange = (e) => {
@@ -102,6 +103,43 @@ function JobSearch() {
     setSearchParams(defaultParams);
     setResult(null);
     setError(null);
+  };
+
+  const handleExportCsv = async () => {
+    setExporting(true);
+    setError(null);
+
+    try {
+      const response = await batchJobApi.exportJobsCsv({
+        projectName: searchParams.projectName,
+        jobName: searchParams.jobName,
+        sortBy: searchParams.sortBy,
+        sortOrder: searchParams.sortOrder,
+      });
+
+      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const link = document.createElement('a');
+      link.href = url;
+
+      const contentDisposition = response.headers['content-disposition'];
+      let filename = 'jobs.csv';
+      if (contentDisposition) {
+        const match = contentDisposition.match(/filename="?([^"]+)"?/);
+        if (match) {
+          filename = match[1];
+        }
+      }
+
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.response?.data?.message || err.message || '导出CSV失败');
+    } finally {
+      setExporting(false);
+    }
   };
 
   const getSortIndicator = (field) => {
@@ -236,6 +274,13 @@ function JobSearch() {
         <div className="result-card">
           <div className="result-header">
             <h3>检索结果（共 {result.total} 条）</h3>
+            <button
+              className="export-btn"
+              onClick={handleExportCsv}
+              disabled={exporting || result.total === 0}
+            >
+              {exporting ? '导出中...' : '导出CSV'}
+            </button>
           </div>
 
           {result.jobs.length === 0 ? (
