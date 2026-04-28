@@ -700,6 +700,9 @@ public class NebulaService {
 
             List<JobInfo> allJobs = new ArrayList<>(jobCache.values());
             List<JobInfo> filtered = filterByJobName(allJobs, request.getJobName());
+            if (request.getProjectName() != null && !request.getProjectName().isBlank()) {
+                filtered = filterByProjectNameExact(filtered, request.getProjectName());
+            }
             sortJobs(filtered, request.getSortBy(), request.getSortOrder());
 
             long total = filtered.size();
@@ -734,6 +737,15 @@ public class NebulaService {
         String lowerKeyword = keyword.toLowerCase();
         return jobs.stream()
                 .filter(job -> job.getJobName() != null && job.getJobName().toLowerCase().contains(lowerKeyword))
+                .collect(Collectors.toList());
+    }
+
+    private List<JobInfo> filterByProjectNameExact(List<JobInfo> jobs, String projectName) {
+        if (projectName == null || projectName.isBlank()) {
+            return new ArrayList<>(jobs);
+        }
+        return jobs.stream()
+                .filter(job -> projectName.equals(job.getProjectName()))
                 .collect(Collectors.toList());
     }
 
@@ -808,6 +820,9 @@ public class NebulaService {
 
             List<JobInfo> allJobs = new ArrayList<>(jobCache.values());
             List<JobInfo> filtered = filterByJobName(allJobs, request.getJobName());
+            if (request.getProjectName() != null && !request.getProjectName().isBlank()) {
+                filtered = filterByProjectNameExact(filtered, request.getProjectName());
+            }
             sortJobs(filtered, request.getSortBy(), request.getSortOrder());
 
             return filtered;
