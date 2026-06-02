@@ -14,4 +14,5 @@ public class GraphNode {
     private String type;
     private String label;
     private JobInfo properties;
+    private FileInfo fileProperties;
 }

@@ -128,6 +128,7 @@ class MockDataImporter:
                 for row in reader:
                     job_name = row['作业名称']
                     project_name = row['子系统名称']
+                    script_name = row.get('脚本名称', job_name)
                     script_id = row['操作步骤序号']
                     auto_start_time = row.get('auto_start_time', '')
                     latest_start_time = row.get('latest_start_time', '')
@@ -136,7 +137,7 @@ class MockDataImporter:
                     all_jobs.append({
                         'job_name': job_name,
                         'project_name': project_name,
-                        'script_name': job_name,
+                        'script_name': script_name,
                         'script_id': script_id,
                         'status': '就绪',
                         't_minus_3_status': '',
@@ -265,17 +266,19 @@ class MockDataImporter:
                     project_name = row['project_name']
                     direction = row['direction']
                     job_name = row['job_name']
+                    file_category = row.get('file_category', '')
+                    description = row.get('description', '')
                     
-                    # 生成文件路径: 文件名-子系统名称-批量作业名称
                     file_path_val = f"{file_name}-{project_name}-{job_name}"
                     file_type = file_name.split('.')[-1] if '.' in file_name else 'csv'
                     
-                    # 去重文件节点
                     if file_path_val not in unique_files:
                         unique_files.add(file_path_val)
                         file_list.append({
                             'file_path': file_path_val,
-                            'file_type': file_type
+                            'file_type': file_type,
+                            'file_category': file_category,
+                            'description': description
                         })
                     
                     # 记录文件边

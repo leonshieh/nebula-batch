@@ -38,6 +38,15 @@ SUFFIXES = ['CD', 'EXP', 'PROC', 'LOAD', 'TRANSFORM']
 
 APPLICATION_SYSTEMS = ['应用系统A', '应用系统B', '应用系统C', '应用系统D']
 
+FILE_CATEGORIES = ['配置文件', '数据文件', '日志文件', '参数文件', '映射文件', '临时文件', '校验文件', '报告文件']
+
+FILE_DESCRIPTIONS = {
+    'input': ['上游系统推送的源数据文件', '批量作业输入参数配置', '外部系统传输的业务数据', 'ETL抽取的原始数据', '接口接收的对账数据', '系统间交换的配置信息'],
+    'output': ['批量作业处理结果输出', '加工后的业务数据文件', '作业执行日志输出', '对账结果文件', '数据质量校验报告', '汇总统计结果文件']
+}
+
+SCRIPT_TYPES = ['shell', 'python', 'perl', 'bat']
+
 
 def generate_job_name(engineer, job_type, domain, index):
     eng_suffix = engineer.split('_')[-1]
@@ -67,6 +76,8 @@ def generate_internal_engineering_jobs(engineer, count):
         job_name = generate_job_name(engineer, 'exp', random.choice(BUSINESS_DOMAINS), i)
         all_job_names.append(job_name)
         
+        script_name = f"{job_name}.{random.choice(SCRIPT_TYPES)}"
+        
         auto_start_time = ''
         if random.random() < 0.05:
             auto_start_time = generate_random_time(base_date, 0, 24)
@@ -77,12 +88,14 @@ def generate_internal_engineering_jobs(engineer, count):
             latest_start_time = generate_random_time(base_date, 24, 48)
             latest_end_time = generate_random_time(base_date, 48, 72)
         
-        jobs.append([i, engineer, job_name, '', auto_start_time, latest_start_time, latest_end_time])
+        jobs.append([i, engineer, job_name, script_name, '', auto_start_time, latest_start_time, latest_end_time])
     
     for i in range(base_jobs_count + 1, count + 1):
         job_type = random.choice(JOB_TYPES)
         domain = random.choice(BUSINESS_DOMAINS)
         job_name = generate_job_name(engineer, job_type, domain, i)
+        
+        script_name = f"{job_name}.{random.choice(SCRIPT_TYPES)}"
         
         upstream_count = random.randint(1, min(3, len(all_job_names)))
         upstream_jobs = random.sample(all_job_names, upstream_count)
@@ -95,7 +108,7 @@ def generate_internal_engineering_jobs(engineer, count):
             latest_start_time = generate_random_time(base_date, 24, 48)
             latest_end_time = generate_random_time(base_date, 48, 72)
         
-        jobs.append([i, engineer, job_name, upstream_job_str, auto_start_time, latest_start_time, latest_end_time])
+        jobs.append([i, engineer, job_name, script_name, upstream_job_str, auto_start_time, latest_start_time, latest_end_time])
         all_job_names.append(job_name)
     
     return jobs, all_job_names
@@ -157,7 +170,9 @@ def generate_files_and_edges(engineers, all_jobs_by_engineer):
             for f_idx in range(num_files):
                 file_name = generate_file_name_for_job(job_name, engineer, file_index)
                 direction = 'input' if random.random() < 0.5 else 'output'
-                files.append([file_name, engineer, direction, job_name])
+                file_category = random.choice(FILE_CATEGORIES)
+                description = random.choice(FILE_DESCRIPTIONS[direction])
+                files.append([file_name, engineer, direction, job_name, file_category, description])
                 file_index += 1
     
     return files
@@ -178,7 +193,7 @@ def main():
     for engineer in ENGINEERS:
         data, job_names = generate_internal_engineering_jobs(engineer, ENGINEER_JOBS_COUNT)
         all_jobs_by_engineer[engineer] = job_names
-        headers = ['操作步骤序号', '子系统名称', '作业名称', '依赖作业', 'auto_start_time', 'latest_start_time', 'latest_end_time']
+        headers = ['操作步骤序号', '子系统名称', '作业名称', '脚本名称', '依赖作业', 'auto_start_time', 'latest_start_time', 'latest_end_time']
         file_path = os.path.join(OUTPUT_DIR, 'internal_jobs', f'{engineer}_internal_jobs.csv')
         write_csv_file(file_path, headers, data)
     
@@ -193,7 +208,7 @@ def main():
     write_csv_file(file_path, headers, data)
     
     files = generate_files_and_edges(ENGINEERS, all_jobs_by_engineer)
-    write_csv_file(os.path.join(OUTPUT_DIR, 'files', 'files.csv'), ['file_name', 'project_name', 'direction', 'job_name'], files)
+    write_csv_file(os.path.join(OUTPUT_DIR, 'files', 'files.csv'), ['file_name', 'project_name', 'direction', 'job_name', 'file_category', 'description'], files)
     
     print("\n所有文件生成完成！")
     for eng, names in all_jobs_by_engineer.items():

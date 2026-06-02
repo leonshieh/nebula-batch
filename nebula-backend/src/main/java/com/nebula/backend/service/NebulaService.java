@@ -511,6 +511,11 @@ public class NebulaService {
             if (session != null) {
                 executeUseSpace(session);
                 List<GraphEdge> edges = batchQueryGraphEdges(session, allJobNames);
+
+                Map<String, FileInfo> fileNodeMap = new HashMap<>();
+                List<GraphEdge> fileEdges = queryFileNodesAndEdges(session, allJobNames, nodeMap, fileNodeMap);
+                edges.addAll(fileEdges);
+
                 return GraphData.builder()
                         .nodes(new ArrayList<>(nodeMap.values()))
                         .edges(edges)
@@ -652,6 +657,115 @@ public class NebulaService {
                     .build();
             nodeMap.put(job.getJobName(), node);
         }
+    }
+
+    private List<GraphEdge> queryFileNodesAndEdges(Session session, Set<String> jobNames,
+                                                    Map<String, GraphNode> nodeMap,
+                                                    Map<String, FileInfo> fileNodeMap) {
+        List<GraphEdge> fileEdges = new ArrayList<>();
+        if (jobNames == null || jobNames.isEmpty()) {
+            return fileEdges;
+        }
+
+        try {
+            String vertexList = jobNames.stream()
+                    .map(name -> "\"" + name + "\"")
+                    .collect(Collectors.joining(", "));
+
+            String inputFileQuery = String.format(
+                    "GO FROM %s OVER INPUT_FILE REVERSELY YIELD id($^) AS file_id, id($$) AS job_id",
+                    vertexList);
+            ResultSet rs = session.execute(inputFileQuery);
+            if (rs.isSucceeded()) {
+                for (int i = 0; i < rs.rowsSize(); i++) {
+                    ResultSet.Record record = rs.rowValues(i);
+                    String fileId = getStringValue(record, "file_id");
+                    String jobId = getStringValue(record, "job_id");
+                    if (fileId != null && jobId != null && jobNames.contains(jobId)) {
+                        addFileNodeIfNotExists(session, nodeMap, fileNodeMap, fileId);
+                        fileEdges.add(GraphEdge.builder()
+                                .source(fileId)
+                                .target(jobId)
+                                .type("INPUT_FILE")
+                                .build());
+                    }
+                }
+            }
+
+            String outputFileQuery = String.format(
+                    "GO FROM %s OVER OUTPUT_FILE YIELD id($^) AS job_id, id($$) AS file_id",
+                    vertexList);
+            ResultSet rs2 = session.execute(outputFileQuery);
+            if (rs2.isSucceeded()) {
+                for (int i = 0; i < rs2.rowsSize(); i++) {
+                    ResultSet.Record record = rs2.rowValues(i);
+                    String jobId = getStringValue(record, "job_id");
+                    String fileId = getStringValue(record, "file_id");
+                    if (jobId != null && fileId != null && jobNames.contains(jobId)) {
+                        addFileNodeIfNotExists(session, nodeMap, fileNodeMap, fileId);
+                        fileEdges.add(GraphEdge.builder()
+                                .source(jobId)
+                                .target(fileId)
+                                .type("OUTPUT_FILE")
+                                .build());
+                    }
+                }
+            }
+        } catch (IOErrorException e) {
+            log.error("查询文件节点和边IO异常: {}", e.getMessage());
+        }
+
+        return fileEdges;
+    }
+
+    private void addFileNodeIfNotExists(Session session, Map<String, GraphNode> nodeMap,
+                                         Map<String, FileInfo> fileNodeMap, String fileId) {
+        if (nodeMap.containsKey(fileId)) {
+            return;
+        }
+
+        if (!fileNodeMap.containsKey(fileId)) {
+            FileInfo fileInfo = fetchFileInfo(session, fileId);
+            if (fileInfo != null) {
+                fileNodeMap.put(fileId, fileInfo);
+            }
+        }
+
+        FileInfo fileInfo = fileNodeMap.get(fileId);
+        if (fileInfo != null) {
+            String label = fileId;
+            if (fileId.contains("-")) {
+                label = fileId.substring(0, fileId.indexOf("-"));
+            }
+            GraphNode node = GraphNode.builder()
+                    .id(fileId)
+                    .type("file")
+                    .label(label)
+                    .fileProperties(fileInfo)
+                    .build();
+            nodeMap.put(fileId, node);
+        }
+    }
+
+    private FileInfo fetchFileInfo(Session session, String fileId) {
+        try {
+            String query = String.format(
+                    "FETCH PROP ON file \"%s\" YIELD file.file_path, file.file_type, file.file_category, file.description",
+                    fileId);
+            ResultSet rs = session.execute(query);
+            if (rs.isSucceeded() && rs.rowsSize() > 0) {
+                ResultSet.Record record = rs.rowValues(0);
+                return FileInfo.builder()
+                        .filePath(getStringValue(record, "file.file_path"))
+                        .fileType(getStringValue(record, "file.file_type"))
+                        .fileCategory(getStringValue(record, "file.file_category"))
+                        .description(getStringValue(record, "file.description"))
+                        .build();
+            }
+        } catch (Exception e) {
+            log.error("获取文件属性异常: fileId={}, error={}", fileId, e.getMessage());
+        }
+        return null;
     }
 
     public JobSearchResponse searchJobs(JobSearchRequest request) {

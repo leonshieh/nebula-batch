@@ -335,3 +335,150 @@
   border: 1px solid #ddd;
   border-radius: 4px;
 }
+
+.node.hoverable {
+  cursor: pointer;
+  position: relative;
+  transition: background-color 0.2s, box-shadow 0.2s;
+}
+
+.node.hoverable:hover {
+  background-color: #e8f4fd;
+  box-shadow: 0 2px 8px rgba(3, 102, 214, 0.3);
+}
+
+.path-tooltip {
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 12px 16px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  min-width: 220px;
+  pointer-events: auto;
+}
+
+.path-tooltip-title {
+  font-weight: 600;
+  color: #0366d6;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #eee;
+  font-size: 13px;
+}
+
+.path-tooltip-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 3px 0;
+  font-size: 12px;
+  gap: 12px;
+}
+
+.path-tooltip-label {
+  color: #666;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.path-tooltip-row span:last-child {
+  color: #333;
+  text-align: right;
+  word-break: break-all;
+}
+
+.cy-tooltip-container {
+  pointer-events: none;
+}
+
+.cy-tooltip {
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 12px 16px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  min-width: 220px;
+}
+
+.cy-tooltip-title {
+  font-weight: 600;
+  color: #0366d6;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #eee;
+  font-size: 13px;
+}
+
+.cy-tooltip-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 3px 0;
+  font-size: 12px;
+  gap: 12px;
+}
+
+.cy-tooltip-label {
+  color: #666;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cy-tooltip-row span:last-child {
+  color: #333;
+  text-align: right;
+  word-break: break-all;
+}
+
+.graph-legend {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  font-size: 12px;
+  color: #666;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+
+.job-dot {
+  background-color: #3B82F6;
+}
+
+.file-dot {
+  background-color: #F59E0B;
+  transform: rotate(45deg);
+  width: 10px;
+  height: 10px;
+}
+
+.legend-line {
+  display: inline-block;
+  width: 20px;
+  height: 0;
+  border-top: 2px solid;
+}
+
+.dep-line {
+  border-color: #94A3B8;
+}
+
+.input-line {
+  border-color: #10B981;
+  border-style: dashed;
+}
+
+.output-line {
+  border-color: #F97316;
+  border-style: dashed;
+}

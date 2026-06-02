@@ -15,7 +15,7 @@ function JobTrace() {
   const [error, setError] = useState(null);
   const [graphData, setGraphData] = useState(null);
   const [filteredGraphData, setFilteredGraphData] = useState(null);
-  
+
   const [upstreamFilterInput, setUpstreamFilterInput] = useState('');
   const [downstreamFilterInput, setDownstreamFilterInput] = useState('');
   const [upstreamFilterNodes, setUpstreamFilterNodes] = useState([]);
@@ -23,11 +23,14 @@ function JobTrace() {
   const [availableNodes, setAvailableNodes] = useState([]);
   const [showUpstreamDropdown, setShowUpstreamDropdown] = useState(false);
   const [showDownstreamDropdown, setShowDownstreamDropdown] = useState(false);
-  
+
+  const [tooltip, setTooltip] = useState({ visible: false, x: 0, y: 0, content: null });
+
   const cyContainerRef = useRef(null);
   const cyRef = useRef(null);
   const upstreamInputRef = useRef(null);
   const downstreamInputRef = useRef(null);
+  const tooltipTimeoutRef = useRef(null);
 
   const handleInputChange = (e) => {
     const { name, value, type } = e.target;
@@ -51,7 +54,7 @@ function JobTrace() {
     try {
       const data = await batchJobApi.traceJob(formData);
       setResult(data);
-      
+
       const nodes = new Set();
       nodes.add(data.targetJob.jobName);
       data.upstreamPaths?.forEach(path => {
@@ -110,9 +113,9 @@ function JobTrace() {
   const getFilteredUpstreamPaths = () => {
     if (!result) return [];
     if (upstreamFilterNodes.length === 0) return result.upstreamPaths;
-    
-    return result.upstreamPaths.filter(path => 
-      upstreamFilterNodes.some(filterNode => 
+
+    return result.upstreamPaths.filter(path =>
+      upstreamFilterNodes.some(filterNode =>
         path.some(node => node.jobName === filterNode)
       )
     );
@@ -121,9 +124,9 @@ function JobTrace() {
   const getFilteredDownstreamPaths = () => {
     if (!result) return [];
     if (downstreamFilterNodes.length === 0) return result.downstreamPaths;
-    
-    return result.downstreamPaths.filter(path => 
-      downstreamFilterNodes.some(filterNode => 
+
+    return result.downstreamPaths.filter(path =>
+      downstreamFilterNodes.some(filterNode =>
         path.some(node => node.jobName === filterNode)
       )
     );
@@ -149,9 +152,27 @@ function JobTrace() {
       graphData.nodes.forEach(node => keepNodes.add(node.id));
     }
 
-    const nodes = graphData.nodes.filter(node => keepNodes.has(node.id));
-    const edges = graphData.edges.filter(edge => 
-      keepNodes.has(edge.source) && keepNodes.has(edge.target)
+    const jobNodes = graphData.nodes.filter(node => keepNodes.has(node.id));
+    const fileNodeIds = new Set();
+    const fileNodes = graphData.nodes.filter(node => {
+      if (node.type === 'file') {
+        const hasConnectedEdge = graphData.edges.some(
+          edge => (edge.source === node.id && keepNodes.has(edge.target)) ||
+                  (edge.target === node.id && keepNodes.has(edge.source))
+        );
+        if (hasConnectedEdge) {
+          fileNodeIds.add(node.id);
+          return true;
+        }
+        return false;
+      }
+      return false;
+    });
+
+    const allKeepNodes = new Set([...keepNodes, ...fileNodeIds]);
+    const nodes = [...jobNodes, ...fileNodes];
+    const edges = graphData.edges.filter(edge =>
+      allKeepNodes.has(edge.source) && allKeepNodes.has(edge.target)
     );
 
     setFilteredGraphData({ nodes, edges });
@@ -174,6 +195,25 @@ function JobTrace() {
     !downstreamFilterNodes.includes(node) &&
     (downstreamFilterInput === '' || node.toLowerCase().includes(downstreamFilterInput.toLowerCase()))
   );
+
+  const showNodeTooltip = (event, nodeData) => {
+    if (tooltipTimeoutRef.current) {
+      clearTimeout(tooltipTimeoutRef.current);
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    setTooltip({
+      visible: true,
+      x: rect.left + rect.width / 2,
+      y: rect.top - 8,
+      content: nodeData,
+    });
+  };
+
+  const hideNodeTooltip = () => {
+    tooltipTimeoutRef.current = setTimeout(() => {
+      setTooltip(prev => ({ ...prev, visible: false }));
+    }, 150);
+  };
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -203,9 +243,20 @@ function JobTrace() {
         cyRef.current.destroy();
       }
 
+      const nodeMap = {};
+      filteredGraphData.nodes.forEach(node => {
+        nodeMap[node.id] = node;
+      });
+
       const elements = [
         ...filteredGraphData.nodes.map(node => ({
-          data: { id: node.id, label: node.label, type: node.type }
+          data: {
+            id: node.id,
+            label: node.label,
+            type: node.type,
+            properties: node.properties,
+            fileProperties: node.fileProperties,
+          }
         })),
         ...filteredGraphData.edges.map(edge => ({
           data: { source: edge.source, target: edge.target, type: edge.type }
@@ -217,7 +268,7 @@ function JobTrace() {
         elements: elements,
         style: [
           {
-            selector: 'node',
+            selector: 'node[type="job"]',
             style: {
               'background-color': '#3B82F6',
               'label': 'data(label)',
@@ -228,17 +279,57 @@ function JobTrace() {
               'shape': 'roundrectangle',
               'width': 'label',
               'height': 'label',
-              'padding': '10px'
+              'padding': '10px',
+              'text-wrap': 'ellipsis',
+              'text-max-width': '120px',
             }
           },
           {
-            selector: 'edge',
+            selector: 'node[type="file"]',
+            style: {
+              'background-color': '#F59E0B',
+              'label': 'data(label)',
+              'text-valign': 'center',
+              'text-halign': 'center',
+              'color': '#fff',
+              'font-size': '9px',
+              'shape': 'diamond',
+              'width': 50,
+              'height': 50,
+              'text-wrap': 'ellipsis',
+              'text-max-width': '80px',
+            }
+          },
+          {
+            selector: 'edge[type="DEPENDS_ON_JOB"]',
             style: {
               'width': 2,
               'line-color': '#94A3B8',
               'target-arrow-color': '#94A3B8',
               'target-arrow-shape': 'triangle',
               'curve-style': 'bezier'
+            }
+          },
+          {
+            selector: 'edge[type="INPUT_FILE"]',
+            style: {
+              'width': 1.5,
+              'line-color': '#10B981',
+              'target-arrow-color': '#10B981',
+              'target-arrow-shape': 'triangle',
+              'curve-style': 'bezier',
+              'line-style': 'dashed',
+            }
+          },
+          {
+            selector: 'edge[type="OUTPUT_FILE"]',
+            style: {
+              'width': 1.5,
+              'line-color': '#F97316',
+              'target-arrow-color': '#F97316',
+              'target-arrow-shape': 'triangle',
+              'curve-style': 'bezier',
+              'line-style': 'dashed',
             }
           },
           {
@@ -260,10 +351,64 @@ function JobTrace() {
         }
       });
 
-      cyRef.current.on('tap', 'node', (event) => {
+      let cyTooltipEl = null;
+
+      const removeCyTooltip = () => {
+        if (cyTooltipEl) {
+          cyTooltipEl.remove();
+          cyTooltipEl = null;
+        }
+      };
+
+      cyRef.current.on('mouseover', 'node', (event) => {
         const node = event.target;
-        console.log('Node tapped:', node.id());
+        const nodeData = node.data();
+        let html = '';
+
+        if (nodeData.type === 'job' && nodeData.properties) {
+          const p = nodeData.properties;
+          html = `<div class="cy-tooltip"><div class="cy-tooltip-title">作业信息</div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">作业名称</span><span>${p.jobName || '-'}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">子系统</span><span>${p.projectName || '-'}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">脚本名称</span><span>${p.scriptName || '-'}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">状态</span><span>${p.status || '-'}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">自动启动</span><span>${p.autoStartTime || '-'}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">最近启动</span><span>${p.latestStartTime || '-'}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">最近结束</span><span>${p.latestEndTime || '-'}</span></div>`;
+          html += `</div>`;
+        } else if (nodeData.type === 'file' && nodeData.fileProperties) {
+          const f = nodeData.fileProperties;
+          html = `<div class="cy-tooltip"><div class="cy-tooltip-title">文件信息</div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件路径</span><span>${f.filePath || '-'}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件类型</span><span>${f.fileType || '-'}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件分类</span><span>${f.fileCategory || '-'}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">业务描述</span><span>${f.description || '-'}</span></div>`;
+          html += `</div>`;
+        }
+
+        if (html) {
+          removeCyTooltip();
+          const containerRect = cyContainerRef.current.getBoundingClientRect();
+          const renderedPos = node.renderedPosition();
+          cyTooltipEl = document.createElement('div');
+          cyTooltipEl.className = 'cy-tooltip-container';
+          cyTooltipEl.innerHTML = html;
+          cyTooltipEl.style.position = 'fixed';
+          cyTooltipEl.style.left = `${containerRect.left + renderedPos.x}px`;
+          cyTooltipEl.style.top = `${containerRect.top + renderedPos.y - 10}px`;
+          cyTooltipEl.style.transform = 'translate(-50%, -100%)';
+          cyTooltipEl.style.zIndex = '10000';
+          document.body.appendChild(cyTooltipEl);
+        }
       });
+
+      cyRef.current.on('mouseout', 'node', () => {
+        removeCyTooltip();
+      });
+
+      return () => {
+        removeCyTooltip();
+      };
     }
   }, [filteredGraphData]);
 
@@ -378,8 +523,8 @@ function JobTrace() {
                 {upstreamFilterNodes.map((node, index) => (
                   <span key={index} className="filter-tag">
                     {node}
-                    <button 
-                      type="button" 
+                    <button
+                      type="button"
                       onClick={() => handleRemoveUpstreamFilter(node)}
                       className="remove-tag"
                     >
@@ -420,8 +565,8 @@ function JobTrace() {
                 {downstreamFilterNodes.map((node, index) => (
                   <span key={index} className="filter-tag">
                     {node}
-                    <button 
-                      type="button" 
+                    <button
+                      type="button"
                       onClick={() => handleRemoveDownstreamFilter(node)}
                       className="remove-tag"
                     >
@@ -433,16 +578,16 @@ function JobTrace() {
             </div>
           </div>
           <div className="filter-buttons">
-            <button 
-              type="button" 
+            <button
+              type="button"
               onClick={handleApplyFilter}
               className="apply-filter"
               disabled={!graphData}
             >
               应用筛选到拓扑图
             </button>
-            <button 
-              type="button" 
+            <button
+              type="button"
               onClick={handleResetFilter}
               className="reset-filter"
             >
@@ -455,7 +600,7 @@ function JobTrace() {
       {result && (
         <div className="result-card">
           <h3>查询结果</h3>
-          
+
           <div className="target-job">
             <h4>目标作业信息</h4>
             <div className="job-info-grid">
@@ -487,7 +632,11 @@ function JobTrace() {
                   <div className="path-nodes">
                     {path.map((node, i) => (
                       <React.Fragment key={i}>
-                        <span className={`node ${upstreamFilterNodes.includes(node.jobName) ? 'highlighted' : ''}`}>
+                        <span
+                          className={`node hoverable ${upstreamFilterNodes.includes(node.jobName) ? 'highlighted' : ''}`}
+                          onMouseEnter={(e) => showNodeTooltip(e, node)}
+                          onMouseLeave={hideNodeTooltip}
+                        >
                           {node.jobName}
                         </span>
                         {i < path.length - 1 && <span className="arrow">→</span>}
@@ -508,7 +657,11 @@ function JobTrace() {
                   <div className="path-nodes">
                     {path.map((node, i) => (
                       <React.Fragment key={i}>
-                        <span className={`node ${downstreamFilterNodes.includes(node.jobName) ? 'highlighted' : ''}`}>
+                        <span
+                          className={`node hoverable ${downstreamFilterNodes.includes(node.jobName) ? 'highlighted' : ''}`}
+                          onMouseEnter={(e) => showNodeTooltip(e, node)}
+                          onMouseLeave={hideNodeTooltip}
+                        >
                           {node.jobName}
                         </span>
                         {i < path.length - 1 && <span className="arrow">→</span>}
@@ -525,9 +678,42 @@ function JobTrace() {
       {filteredGraphData && (
         <div className="graph-card">
           <div className="graph-header">
-          <h3>拓扑图 - 节点: {filteredGraphData.nodes.length}, 边: {filteredGraphData.edges.length}</h3>
+            <h3>拓扑图 - 节点: {filteredGraphData.nodes.length}, 边: {filteredGraphData.edges.length}</h3>
+            <div className="graph-legend">
+              <span className="legend-item"><span className="legend-dot job-dot"></span>作业</span>
+              <span className="legend-item"><span className="legend-dot file-dot"></span>文件</span>
+              <span className="legend-item"><span className="legend-line dep-line"></span>依赖</span>
+              <span className="legend-item"><span className="legend-line input-line"></span>输入文件</span>
+              <span className="legend-item"><span className="legend-line output-line"></span>输出文件</span>
+            </div>
           </div>
           <div ref={cyContainerRef} className="cy-container" />
+        </div>
+      )}
+
+      {tooltip.visible && tooltip.content && (
+        <div
+          className="path-tooltip"
+          style={{
+            position: 'fixed',
+            left: `${tooltip.x}px`,
+            top: `${tooltip.y}px`,
+            transform: 'translate(-50%, -100%)',
+            zIndex: 10000,
+          }}
+          onMouseEnter={() => {
+            if (tooltipTimeoutRef.current) clearTimeout(tooltipTimeoutRef.current);
+          }}
+          onMouseLeave={hideNodeTooltip}
+        >
+          <div className="path-tooltip-title">作业信息</div>
+          <div className="path-tooltip-row"><span className="path-tooltip-label">作业名称</span><span>{tooltip.content.jobName}</span></div>
+          <div className="path-tooltip-row"><span className="path-tooltip-label">子系统</span><span>{tooltip.content.projectName}</span></div>
+          <div className="path-tooltip-row"><span className="path-tooltip-label">脚本名称</span><span>{tooltip.content.scriptName}</span></div>
+          <div className="path-tooltip-row"><span className="path-tooltip-label">状态</span><span>{tooltip.content.status}</span></div>
+          <div className="path-tooltip-row"><span className="path-tooltip-label">自动启动</span><span>{tooltip.content.autoStartTime || '-'}</span></div>
+          <div className="path-tooltip-row"><span className="path-tooltip-label">最近启动</span><span>{tooltip.content.latestStartTime || '-'}</span></div>
+          <div className="path-tooltip-row"><span className="path-tooltip-label">最近结束</span><span>{tooltip.content.latestEndTime || '-'}</span></div>
         </div>
       )}
     </div>
