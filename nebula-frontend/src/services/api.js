@@ -55,6 +55,18 @@ export const batchJobApi = {
     });
     return response;
   },
+
+  searchFiles: async (data) => {
+    const response = await api.post('/files/search', data);
+    return response.data;
+  },
+
+  exportFilesCsv: async (data) => {
+    const response = await api.post('/files/export/csv', data, {
+      responseType: 'blob',
+    });
+    return response;
+  },
 };
 
 export default api;

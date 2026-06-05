@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import JobTrace from './components/JobTrace';
 import JobSearch from './components/JobSearch';
+import FileSearch from './components/FileSearch';
 import SubsystemTopology from './components/SubsystemTopology';
 import tabConfig from './config/tabs.json';
 import './App.css';
@@ -15,6 +16,7 @@ function App() {
 
   const tabComponents = {
     search: JobSearch,
+    fileSearch: FileSearch,
     trace: JobTrace,
     topology: SubsystemTopology,
   };

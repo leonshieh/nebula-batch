@@ -1,4 +1,3 @@
-
 """
 导入mock数据到 NebulaGraph
 使用标准csv库避免pandas性能问题
@@ -23,14 +22,6 @@ class MockDataImporter:
         self.data_dir = 'data'
     
     def _find_csv_files(self, subdir):
-        """在指定子目录中查找所有CSV文件
-        
-        Args:
-            subdir: 子目录名称
-            
-        Returns:
-            CSV文件路径列表
-        """
         dir_path = os.path.join(self.data_dir, subdir)
         if not os.path.exists(dir_path):
             return []
@@ -42,17 +33,6 @@ class MockDataImporter:
         return csv_files
     
     def _execute_import(self, data_list, query_builder, success_msg, error_msg_prefix):
-        """通用导入执行函数
-        
-        Args:
-            data_list: 数据列表
-            query_builder: 构建查询的函数
-            success_msg: 成功信息格式
-            error_msg_prefix: 错误信息前缀
-        
-        Returns:
-            tuple: (成功数量, 总数量)
-        """
         if not data_list:
             return 0, 0
         
@@ -82,7 +62,6 @@ class MockDataImporter:
         return inserted_count, len(data_list)
     
     def import_projects(self):
-        """导入工程节点 - 从 projects 子目录导入"""
         csv_files = self._find_csv_files('projects')
         if not csv_files:
             print("projects 子目录中没有 CSV 文件")
@@ -114,7 +93,6 @@ class MockDataImporter:
         return all_projects
     
     def import_jobs(self):
-        """导入作业节点 - 从 internal_jobs 子目录导入"""
         csv_files = self._find_csv_files('internal_jobs')
         if not csv_files:
             print("internal_jobs 子目录中没有 CSV 文件")
@@ -130,23 +108,12 @@ class MockDataImporter:
                     project_name = row['子系统名称']
                     script_name = row.get('脚本名称', job_name)
                     script_id = row['操作步骤序号']
-                    auto_start_time = row.get('auto_start_time', '')
-                    latest_start_time = row.get('latest_start_time', '')
-                    latest_end_time = row.get('latest_end_time', '')
                     
                     all_jobs.append({
                         'job_name': job_name,
                         'project_name': project_name,
                         'script_name': script_name,
                         'script_id': script_id,
-                        'status': '就绪',
-                        't_minus_3_status': '',
-                        't_minus_2_status': '',
-                        't_minus_1_status': '',
-                        't_status': '',
-                        'auto_start_time': auto_start_time,
-                        'latest_start_time': latest_start_time,
-                        'latest_end_time': latest_end_time,
                         'upstream_job': row.get('依赖作业', '')
                     })
         
@@ -165,7 +132,6 @@ class MockDataImporter:
         return all_jobs
     
     def import_belongs_to(self, all_jobs):
-        """导入作业属于工程关系"""
         if not all_jobs:
             return
         
@@ -181,7 +147,6 @@ class MockDataImporter:
         )
     
     def import_internal_dependencies(self, all_jobs):
-        """导入工程内部依赖关系，支持多个上游作业（空格分隔）"""
         if not all_jobs:
             return
         
@@ -212,7 +177,6 @@ class MockDataImporter:
         )
     
     def import_cross_dependencies(self):
-        """导入工程间依赖关系 - 从 cross_jobs 子目录导入"""
         csv_files = self._find_csv_files('cross_jobs')
         if not csv_files:
             print("cross_jobs 子目录中没有 CSV 文件")
@@ -228,8 +192,8 @@ class MockDataImporter:
                         'source_job': row['上游作业名称'],
                         'target_job': row['本作业名称'],
                         'dependency_type': "EXTERNAL",
-                        'upstream_file_name': row.get('上游发送的文件名称', ''),
-                        'received_file_name': row.get('本系统接收的文件名称', '')
+                        'upstream_file_name': row.get('源文件名称', ''),
+                        'received_file_name': row.get('目标文件名称', '')
                     })
         
         if not all_dependencies:
@@ -246,13 +210,11 @@ class MockDataImporter:
         )
     
     def import_files_and_edges(self):
-        """导入文件节点和文件边 - 从 files 子目录导入"""
         csv_files = self._find_csv_files('files')
         if not csv_files:
             print("files 子目录中没有 CSV 文件")
             return
         
-        # 用于去重文件节点
         unique_files = set()
         file_list = []
         edge_list = []
@@ -269,22 +231,21 @@ class MockDataImporter:
                     file_category = row.get('file_category', '')
                     description = row.get('description', '')
                     
-                    file_path_val = f"{file_name}-{project_name}-{job_name}"
                     file_type = file_name.split('.')[-1] if '.' in file_name else 'csv'
                     
-                    if file_path_val not in unique_files:
-                        unique_files.add(file_path_val)
+                    if file_name not in unique_files:
+                        unique_files.add(file_name)
                         file_list.append({
-                            'file_path': file_path_val,
+                            'file_name': file_name,
                             'file_type': file_type,
                             'file_category': file_category,
-                            'description': description
+                            'description': description,
+                            'project_name': project_name
                         })
                     
-                    # 记录文件边
                     edge_list.append({
                         'direction': direction,
-                        'file_path': file_path_val,
+                        'file_name': file_name,
                         'job_name': job_name
                     })
         
@@ -292,7 +253,6 @@ class MockDataImporter:
             print("没有文件数据")
             return
         
-        # 导入文件节点
         def build_file_query(item):
             return FILE_NODE_INSERT_TEMPLATE.format(**item)
         
@@ -302,19 +262,18 @@ class MockDataImporter:
             "导入文件失败"
         )
         
-        # 导入文件边
         edge_queries = []
         for item in edge_list:
             try:
                 if item['direction'] == 'input':
                     query = EDGE_INSERT_TEMPLATES['INPUT_FILE'].format(
-                        file_path=item['file_path'],
+                        file_name=item['file_name'],
                         job_name=item['job_name']
                     )
                 elif item['direction'] == 'output':
                     query = EDGE_INSERT_TEMPLATES['OUTPUT_FILE'].format(
                         job_name=item['job_name'],
-                        file_path=item['file_path']
+                        file_name=item['file_name']
                     )
                 else:
                     continue
@@ -341,7 +300,6 @@ class MockDataImporter:
         print(f"成功导入 {inserted_edges}/{len(edge_queries)} 个文件边")
     
     def import_all(self):
-        """导入所有数据"""
         print("开始导入mock数据...")
         
         print("\n1. 导入工程节点...")
@@ -370,4 +328,3 @@ if __name__ == '__main__':
     config_path = 'config/config.yaml'
     importer = MockDataImporter(config_path)
     importer.import_all()
-

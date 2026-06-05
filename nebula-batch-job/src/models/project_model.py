@@ -9,7 +9,7 @@ TAG_CREATION_QUERY = '''CREATE TAG IF NOT EXISTS project(
 )'''
 
 # 索引创建语句
-INDEX_CREATION_QUERY = 'CREATE TAG INDEX IF NOT EXISTS project_name_index ON project(project_name)'
+INDEX_CREATION_QUERY = 'CREATE TAG INDEX IF NOT EXISTS project_name_index ON project(project_name(255))'
 
 # 节点插入语句模板
 NODE_INSERT_TEMPLATE = '''INSERT VERTEX project(

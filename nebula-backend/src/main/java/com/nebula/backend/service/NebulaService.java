@@ -185,8 +185,7 @@ public class NebulaService {
                     .collect(Collectors.joining(", "));
 
             String query = String.format(
-                    "FETCH PROP ON job %s YIELD job.job_name, job.project_name, job.script_name, " +
-                    "job.status, job.auto_start_time, job.latest_start_time, job.latest_end_time, id(vertex) AS vid",
+                    "FETCH PROP ON job %s YIELD job.job_name, job.project_name, job.script_name, id(vertex) AS vid",
                     vertexList);
 
             ResultSet rs = session.execute(query);
@@ -203,10 +202,6 @@ public class NebulaService {
                                 .jobName(jobNameProp)
                                 .projectName(getStringValue(record, "job.project_name"))
                                 .scriptName(getStringValue(record, "job.script_name"))
-                                .status(getStringValue(record, "job.status"))
-                                .autoStartTime(getStringValue(record, "job.auto_start_time"))
-                                .latestStartTime(getStringValue(record, "job.latest_start_time"))
-                                .latestEndTime(getStringValue(record, "job.latest_end_time"))
                                 .build());
                     }
                 }
@@ -426,8 +421,7 @@ public class NebulaService {
     private JobInfo getJobInfo(Session session, String jobName) {
         try {
             String query = String.format(
-                    "FETCH PROP ON job \"%s\" YIELD job.job_name, job.project_name, job.script_name, job.status, " +
-                    "job.auto_start_time, job.latest_start_time, job.latest_end_time",
+                    "FETCH PROP ON job \"%s\" YIELD job.job_name, job.project_name, job.script_name",
                     jobName);
             ResultSet result = session.execute(query);
             if (result.isSucceeded() && result.rowsSize() > 0) {
@@ -440,10 +434,6 @@ public class NebulaService {
                         .jobName(jobNameProp)
                         .projectName(getStringValue(record, "job.project_name"))
                         .scriptName(getStringValue(record, "job.script_name"))
-                        .status(getStringValue(record, "job.status"))
-                        .autoStartTime(getStringValue(record, "job.auto_start_time"))
-                        .latestStartTime(getStringValue(record, "job.latest_start_time"))
-                        .latestEndTime(getStringValue(record, "job.latest_end_time"))
                         .build();
             } else {
                 String errorMsg = result.isSucceeded() ? "节点不存在" : result.getErrorMessage();
@@ -512,10 +502,6 @@ public class NebulaService {
                 executeUseSpace(session);
                 List<GraphEdge> edges = batchQueryGraphEdges(session, allJobNames);
 
-                Map<String, FileInfo> fileNodeMap = new HashMap<>();
-                List<GraphEdge> fileEdges = queryFileNodesAndEdges(session, allJobNames, nodeMap, fileNodeMap);
-                edges.addAll(fileEdges);
-
                 return GraphData.builder()
                         .nodes(new ArrayList<>(nodeMap.values()))
                         .edges(edges)
@@ -547,7 +533,10 @@ public class NebulaService {
                     .collect(Collectors.joining(", "));
 
             String query = String.format(
-                    "GO FROM %s OVER DEPENDS_ON_JOB YIELD id($^) AS src, id($$) AS dst",
+                    "GO FROM %s OVER DEPENDS_ON_JOB YIELD id($^) AS src, id($$) AS dst, " +
+                    "DEPENDS_ON_JOB.dependency_type AS dep_type, " +
+                    "DEPENDS_ON_JOB.upstream_file_name AS src_file, " +
+                    "DEPENDS_ON_JOB.received_file_name AS rcv_file",
                     vertexList);
 
             ResultSet rs = session.execute(query);
@@ -557,10 +546,14 @@ public class NebulaService {
                     String src = getStringValue(record, "src");
                     String dst = getStringValue(record, "dst");
                     if (src != null && dst != null && jobNames.contains(dst)) {
+                        String srcFile = getStringValue(record, "src_file");
+                        String rcvFile = getStringValue(record, "rcv_file");
                         edges.add(GraphEdge.builder()
                                 .source(src)
                                 .target(dst)
                                 .type("DEPENDS_ON_JOB")
+                                .sourceFile(srcFile != null && !srcFile.isEmpty() ? srcFile : null)
+                                .receivedFile(rcvFile != null && !rcvFile.isEmpty() ? rcvFile : null)
                                 .build());
                     }
                 }
@@ -662,101 +655,23 @@ public class NebulaService {
     private List<GraphEdge> queryFileNodesAndEdges(Session session, Set<String> jobNames,
                                                     Map<String, GraphNode> nodeMap,
                                                     Map<String, FileInfo> fileNodeMap) {
-        List<GraphEdge> fileEdges = new ArrayList<>();
-        if (jobNames == null || jobNames.isEmpty()) {
-            return fileEdges;
-        }
-
-        try {
-            String vertexList = jobNames.stream()
-                    .map(name -> "\"" + name + "\"")
-                    .collect(Collectors.joining(", "));
-
-            String inputFileQuery = String.format(
-                    "GO FROM %s OVER INPUT_FILE REVERSELY YIELD id($^) AS file_id, id($$) AS job_id",
-                    vertexList);
-            ResultSet rs = session.execute(inputFileQuery);
-            if (rs.isSucceeded()) {
-                for (int i = 0; i < rs.rowsSize(); i++) {
-                    ResultSet.Record record = rs.rowValues(i);
-                    String fileId = getStringValue(record, "file_id");
-                    String jobId = getStringValue(record, "job_id");
-                    if (fileId != null && jobId != null && jobNames.contains(jobId)) {
-                        addFileNodeIfNotExists(session, nodeMap, fileNodeMap, fileId);
-                        fileEdges.add(GraphEdge.builder()
-                                .source(fileId)
-                                .target(jobId)
-                                .type("INPUT_FILE")
-                                .build());
-                    }
-                }
-            }
-
-            String outputFileQuery = String.format(
-                    "GO FROM %s OVER OUTPUT_FILE YIELD id($^) AS job_id, id($$) AS file_id",
-                    vertexList);
-            ResultSet rs2 = session.execute(outputFileQuery);
-            if (rs2.isSucceeded()) {
-                for (int i = 0; i < rs2.rowsSize(); i++) {
-                    ResultSet.Record record = rs2.rowValues(i);
-                    String jobId = getStringValue(record, "job_id");
-                    String fileId = getStringValue(record, "file_id");
-                    if (jobId != null && fileId != null && jobNames.contains(jobId)) {
-                        addFileNodeIfNotExists(session, nodeMap, fileNodeMap, fileId);
-                        fileEdges.add(GraphEdge.builder()
-                                .source(jobId)
-                                .target(fileId)
-                                .type("OUTPUT_FILE")
-                                .build());
-                    }
-                }
-            }
-        } catch (IOErrorException e) {
-            log.error("查询文件节点和边IO异常: {}", e.getMessage());
-        }
-
-        return fileEdges;
+        return new ArrayList<>();
     }
 
     private void addFileNodeIfNotExists(Session session, Map<String, GraphNode> nodeMap,
                                          Map<String, FileInfo> fileNodeMap, String fileId) {
-        if (nodeMap.containsKey(fileId)) {
-            return;
-        }
-
-        if (!fileNodeMap.containsKey(fileId)) {
-            FileInfo fileInfo = fetchFileInfo(session, fileId);
-            if (fileInfo != null) {
-                fileNodeMap.put(fileId, fileInfo);
-            }
-        }
-
-        FileInfo fileInfo = fileNodeMap.get(fileId);
-        if (fileInfo != null) {
-            String label = fileId;
-            if (fileId.contains("-")) {
-                label = fileId.substring(0, fileId.indexOf("-"));
-            }
-            GraphNode node = GraphNode.builder()
-                    .id(fileId)
-                    .type("file")
-                    .label(label)
-                    .fileProperties(fileInfo)
-                    .build();
-            nodeMap.put(fileId, node);
-        }
     }
 
     private FileInfo fetchFileInfo(Session session, String fileId) {
         try {
             String query = String.format(
-                    "FETCH PROP ON file \"%s\" YIELD file.file_path, file.file_type, file.file_category, file.description",
+                    "FETCH PROP ON file \"%s\" YIELD file.file_name, file.file_type, file.file_category, file.description",
                     fileId);
             ResultSet rs = session.execute(query);
             if (rs.isSucceeded() && rs.rowsSize() > 0) {
                 ResultSet.Record record = rs.rowValues(0);
                 return FileInfo.builder()
-                        .filePath(getStringValue(record, "file.file_path"))
+                        .fileName(getStringValue(record, "file.file_name"))
                         .fileType(getStringValue(record, "file.file_type"))
                         .fileCategory(getStringValue(record, "file.file_category"))
                         .description(getStringValue(record, "file.description"))
@@ -869,7 +784,6 @@ public class NebulaService {
         Comparator<JobInfo> comparator = switch (sortBy.toLowerCase()) {
             case "projectname" -> Comparator.comparing(j -> j.getProjectName() != null ? j.getProjectName() : "");
             case "scriptname" -> Comparator.comparing(j -> j.getScriptName() != null ? j.getScriptName() : "");
-            case "status" -> Comparator.comparing(j -> j.getStatus() != null ? j.getStatus() : "");
             default -> Comparator.comparing(j -> j.getJobName() != null ? j.getJobName() : "");
         };
 
@@ -950,5 +864,135 @@ public class NebulaService {
                 session.release();
             }
         }
+    }
+
+    public FileSearchResponse searchFiles(FileSearchRequest request) {
+        log.info("开始检索文件 - fileName={}, projectName={}, page={}, pageSize={}",
+                request.getFileName(), request.getProjectName(),
+                request.getPage(), request.getPageSize());
+
+        Session session = null;
+        try {
+            session = nebulaPool.getSession(nebulaConfig.getUsername(), nebulaConfig.getPassword(), true);
+            if (session == null) {
+                return emptyFileResponse(request);
+            }
+
+            executeUseSpace(session);
+
+            List<FileInfo> allFiles = new ArrayList<>();
+            try {
+                Set<String> fileVids = new HashSet<>();
+                ResultSet lookupRs = session.execute(
+                        "LOOKUP ON file YIELD id(vertex) AS vid");
+                if (lookupRs.isSucceeded()) {
+                    for (int i = 0; i < lookupRs.rowsSize(); i++) {
+                        String vid = getStringValue(lookupRs.rowValues(i), "vid");
+                        if (vid != null && !vid.isEmpty()) {
+                            fileVids.add(vid);
+                        }
+                    }
+                }
+
+                if (!fileVids.isEmpty()) {
+                    List<String> vidList = new ArrayList<>(fileVids);
+                    int batchSize = 200;
+                    for (int b = 0; b < vidList.size(); b += batchSize) {
+                        int end = Math.min(b + batchSize, vidList.size());
+                        List<String> batch = vidList.subList(b, end);
+                        String vertexList = batch.stream()
+                                .map(v -> "\"" + v + "\"")
+                                .collect(Collectors.joining(", "));
+                        String fetchQuery = String.format(
+                                "FETCH PROP ON file %s YIELD file.file_name, file.file_type, file.file_category, file.description, file.project_name",
+                                vertexList);
+                        ResultSet fetchRs = session.execute(fetchQuery);
+                        if (fetchRs.isSucceeded()) {
+                            for (int i = 0; i < fetchRs.rowsSize(); i++) {
+                                ResultSet.Record record = fetchRs.rowValues(i);
+                                String fileName = getStringValue(record, "file.file_name");
+                                if (fileName != null && !fileName.isEmpty() && !fileName.equals("NULL")) {
+                                    allFiles.add(FileInfo.builder()
+                                            .fileName(fileName)
+                                            .fileType(getStringValue(record, "file.file_type"))
+                                            .fileCategory(getStringValue(record, "file.file_category"))
+                                            .description(getStringValue(record, "file.description"))
+                                            .projectName(getStringValue(record, "file.project_name"))
+                                            .build());
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (IOErrorException e) {
+                log.error("检索文件IO异常: {}", e.getMessage());
+            }
+
+            List<FileInfo> filtered = allFiles;
+            if (request.getFileName() != null && !request.getFileName().isBlank()) {
+                String lowerKeyword = request.getFileName().toLowerCase();
+                filtered = filtered.stream()
+                        .filter(f -> f.getFileName() != null && f.getFileName().toLowerCase().contains(lowerKeyword))
+                        .collect(Collectors.toList());
+            }
+
+            if (request.getFileCategory() != null && !request.getFileCategory().isBlank()) {
+                String lowerCategory = request.getFileCategory().toLowerCase();
+                filtered = filtered.stream()
+                        .filter(f -> f.getFileCategory() != null && f.getFileCategory().toLowerCase().contains(lowerCategory))
+                        .collect(Collectors.toList());
+            }
+
+            sortFiles(filtered, request.getSortBy(), request.getSortOrder());
+
+            long total = filtered.size();
+            int totalPages = (int) Math.ceil((double) total / request.getPageSize());
+            int offset = (request.getPage() - 1) * request.getPageSize();
+            int end = Math.min(offset + request.getPageSize(), filtered.size());
+            List<FileInfo> pagedFiles = offset < end ? filtered.subList(offset, end) : new ArrayList<>();
+
+            return FileSearchResponse.builder()
+                    .files(pagedFiles)
+                    .total(total)
+                    .page(request.getPage())
+                    .pageSize(request.getPageSize())
+                    .totalPages(totalPages)
+                    .build();
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("检索文件异常: {}", e.getMessage(), e);
+            throw new RuntimeException("检索文件失败: " + e.getMessage(), e);
+        } finally {
+            if (session != null) {
+                session.release();
+            }
+        }
+    }
+
+    private void sortFiles(List<FileInfo> files, String sortBy, String sortOrder) {
+        boolean ascending = !"desc".equalsIgnoreCase(sortOrder);
+
+        Comparator<FileInfo> comparator = switch (sortBy.toLowerCase()) {
+            case "filetype" -> Comparator.comparing(f -> f.getFileType() != null ? f.getFileType() : "");
+            case "filecategory" -> Comparator.comparing(f -> f.getFileCategory() != null ? f.getFileCategory() : "");
+            case "projectname" -> Comparator.comparing(f -> f.getProjectName() != null ? f.getProjectName() : "");
+            default -> Comparator.comparing(f -> f.getFileName() != null ? f.getFileName() : "");
+        };
+
+        if (!ascending) {
+            comparator = comparator.reversed();
+        }
+        files.sort(comparator);
+    }
+
+    private FileSearchResponse emptyFileResponse(FileSearchRequest request) {
+        return FileSearchResponse.builder()
+                .files(new ArrayList<>())
+                .total(0)
+                .page(request.getPage())
+                .pageSize(request.getPageSize())
+                .totalPages(0)
+                .build();
     }
 }

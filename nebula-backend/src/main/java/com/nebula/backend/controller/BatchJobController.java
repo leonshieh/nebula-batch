@@ -150,17 +150,13 @@ public class BatchJobController {
             OutputStreamWriter writer = new OutputStreamWriter(baos, StandardCharsets.UTF_8);
 
             writer.write("\uFEFF");
-            writer.write("作业名称,子系统名称,脚本名称,状态,自动启动时间,最近启动时间,最近结束时间\n");
+            writer.write("作业名称,子系统名称,脚本名称\n");
 
             for (JobInfo job : jobs) {
-                writer.write(String.format("%s,%s,%s,%s,%s,%s,%s\n",
+                writer.write(String.format("%s,%s,%s\n",
                         escapeCsv(job.getJobName()),
                         escapeCsv(job.getProjectName()),
-                        escapeCsv(job.getScriptName()),
-                        escapeCsv(job.getStatus()),
-                        escapeCsv(job.getAutoStartTime()),
-                        escapeCsv(job.getLatestStartTime()),
-                        escapeCsv(job.getLatestEndTime())
+                        escapeCsv(job.getScriptName())
                 ));
             }
             writer.flush();
@@ -191,5 +187,73 @@ public class BatchJobController {
             return "\"" + value.replace("\"", "\"\"") + "\"";
         }
         return value;
+    }
+
+    @PostMapping("/files/search")
+    public ResponseEntity<FileSearchResponse> searchFiles(@RequestBody FileSearchRequest request) {
+        log.info("检索文件: fileName={}, fileCategory={}, page={}, pageSize={}, sortBy={}, sortOrder={}",
+                request.getFileName(), request.getFileCategory(),
+                request.getPage(), request.getPageSize(),
+                request.getSortBy(), request.getSortOrder());
+
+        if (request.getPage() < 1) {
+            request.setPage(1);
+        }
+        if (request.getPageSize() < 1 || request.getPageSize() > 100) {
+            request.setPageSize(20);
+        }
+
+        FileSearchResponse response = nebulaService.searchFiles(request);
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/files/export/csv")
+    public ResponseEntity<byte[]> exportFilesCsv(@RequestBody FileSearchRequest request) {
+        log.info("导出文件CSV: fileName={}, fileCategory={}, sortBy={}, sortOrder={}",
+                request.getFileName(), request.getFileCategory(),
+                request.getSortBy(), request.getSortOrder());
+
+        FileSearchResponse searchResponse = nebulaService.searchFiles(
+                FileSearchRequest.builder()
+                        .fileName(request.getFileName())
+                        .fileCategory(request.getFileCategory())
+                        .page(1)
+                        .pageSize(10000)
+                        .sortBy(request.getSortBy())
+                        .sortOrder(request.getSortOrder())
+                        .build());
+
+        List<FileInfo> files = searchResponse.getFiles();
+
+        try {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            OutputStreamWriter writer = new OutputStreamWriter(baos, StandardCharsets.UTF_8);
+
+            writer.write("\uFEFF");
+            writer.write("文件名称,文件类型,文件分类,描述\n");
+
+            for (FileInfo file : files) {
+                writer.write(String.format("%s,%s,%s,%s\n",
+                        escapeCsv(file.getFileName()),
+                        escapeCsv(file.getFileType()),
+                        escapeCsv(file.getFileCategory()),
+                        escapeCsv(file.getDescription())
+                ));
+            }
+            writer.flush();
+
+            String filename = "files.csv";
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.parseMediaType("text/csv; charset=UTF-8"));
+            headers.set(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"");
+
+            return ResponseEntity.ok()
+                    .headers(headers)
+                    .body(baos.toByteArray());
+        } catch (Exception e) {
+            log.error("导出文件CSV失败: {}", e.getMessage(), e);
+            throw new RuntimeException("导出文件CSV失败: " + e.getMessage(), e);
+        }
     }
 }

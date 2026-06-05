@@ -11,8 +11,9 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class FileInfo {
 
-    private String filePath;
+    private String fileName;
     private String fileType;
     private String fileCategory;
     private String description;
+    private String projectName;
 }

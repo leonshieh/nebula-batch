@@ -300,12 +300,6 @@ function JobSearch() {
                       <th className="sortable" onClick={() => handleSort('scriptName')}>
                         脚本名称{getSortIndicator('scriptName')}
                       </th>
-                      <th className="sortable" onClick={() => handleSort('status')}>
-                        状态{getSortIndicator('status')}
-                      </th>
-                      <th>自动启动时间</th>
-                      <th>最近启动时间</th>
-                      <th>最近结束时间</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -314,14 +308,6 @@ function JobSearch() {
                         <td className="job-name-cell">{job.jobName}</td>
                         <td>{job.projectName}</td>
                         <td>{job.scriptName}</td>
-                        <td>
-                          <span className={`status-badge ${job.status?.toLowerCase() || 'unknown'}`}>
-                            {job.status || '-'}
-                          </span>
-                        </td>
-                        <td>{job.autoStartTime || '-'}</td>
-                        <td>{job.latestStartTime || '-'}</td>
-                        <td>{job.latestEndTime || '-'}</td>
                       </tr>
                     ))}
                   </tbody>

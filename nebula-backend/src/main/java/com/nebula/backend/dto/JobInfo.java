@@ -14,8 +14,4 @@ public class JobInfo {
     private String jobName;
     private String projectName;
     private String scriptName;
-    private String status;
-    private String autoStartTime;
-    private String latestStartTime;
-    private String latestEndTime;
 }

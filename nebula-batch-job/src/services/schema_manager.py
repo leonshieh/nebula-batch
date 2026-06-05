@@ -28,7 +28,7 @@ class SchemaManager:
             ('File', FILE_INDEX_CREATION_QUERY)
         ]
         self.tag_names = ['job', 'project', 'file']
-        self.index_names = ['job_name_index', 'job_project_name_index', 'project_name_index', 'file_path_index']
+        self.index_names = ['job_name_index', 'job_project_name_index', 'project_name_index', 'file_name_index']
         self.edge_names = ['BELONGS_TO', 'DEPENDS_ON_JOB', 'INPUT_FILE', 'OUTPUT_FILE']
     
     def create_schema(self):

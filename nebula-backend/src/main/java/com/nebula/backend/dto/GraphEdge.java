@@ -13,4 +13,6 @@ public class GraphEdge {
     private String source;
     private String target;
     private String type;
+    private String sourceFile;
+    private String receivedFile;
 }

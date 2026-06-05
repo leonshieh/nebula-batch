@@ -1,3 +1,4 @@
+
 # 边模型
 
 # 边类型创建语句
@@ -12,8 +13,8 @@ EDGE_CREATION_QUERIES = {
 EDGE_INSERT_TEMPLATES = {
     'BELONGS_TO': 'INSERT EDGE BELONGS_TO() VALUES "{job_name}"->"{project_name}":()',
     'DEPENDS_ON_JOB': 'INSERT EDGE DEPENDS_ON_JOB(dependency_type, upstream_file_name, received_file_name) VALUES "{source_job}"->"{target_job}":("{dependency_type}", "{upstream_file_name}", "{received_file_name}")',
-    'INPUT_FILE': 'INSERT EDGE INPUT_FILE() VALUES "{file_path}"->"{job_name}":()',
-    'OUTPUT_FILE': 'INSERT EDGE OUTPUT_FILE() VALUES "{job_name}"->"{file_path}":()'
+    'INPUT_FILE': 'INSERT EDGE INPUT_FILE() VALUES "{file_name}"->"{job_name}":()',
+    'OUTPUT_FILE': 'INSERT EDGE OUTPUT_FILE() VALUES "{job_name}"->"{file_name}":()'
 }
 
 # 验证查询语句

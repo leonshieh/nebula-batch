@@ -152,27 +152,9 @@ function JobTrace() {
       graphData.nodes.forEach(node => keepNodes.add(node.id));
     }
 
-    const jobNodes = graphData.nodes.filter(node => keepNodes.has(node.id));
-    const fileNodeIds = new Set();
-    const fileNodes = graphData.nodes.filter(node => {
-      if (node.type === 'file') {
-        const hasConnectedEdge = graphData.edges.some(
-          edge => (edge.source === node.id && keepNodes.has(edge.target)) ||
-                  (edge.target === node.id && keepNodes.has(edge.source))
-        );
-        if (hasConnectedEdge) {
-          fileNodeIds.add(node.id);
-          return true;
-        }
-        return false;
-      }
-      return false;
-    });
-
-    const allKeepNodes = new Set([...keepNodes, ...fileNodeIds]);
-    const nodes = [...jobNodes, ...fileNodes];
+    const nodes = graphData.nodes.filter(node => keepNodes.has(node.id));
     const edges = graphData.edges.filter(edge =>
-      allKeepNodes.has(edge.source) && allKeepNodes.has(edge.target)
+      keepNodes.has(edge.source) && keepNodes.has(edge.target)
     );
 
     setFilteredGraphData({ nodes, edges });
@@ -255,11 +237,16 @@ function JobTrace() {
             label: node.label,
             type: node.type,
             properties: node.properties,
-            fileProperties: node.fileProperties,
           }
         })),
         ...filteredGraphData.edges.map(edge => ({
-          data: { source: edge.source, target: edge.target, type: edge.type }
+          data: {
+            source: edge.source,
+            target: edge.target,
+            type: edge.type,
+            sourceFile: edge.sourceFile,
+            receivedFile: edge.receivedFile,
+          }
         }))
       ];
 
@@ -285,51 +272,20 @@ function JobTrace() {
             }
           },
           {
-            selector: 'node[type="file"]',
-            style: {
-              'background-color': '#F59E0B',
-              'label': 'data(label)',
-              'text-valign': 'center',
-              'text-halign': 'center',
-              'color': '#fff',
-              'font-size': '9px',
-              'shape': 'diamond',
-              'width': 50,
-              'height': 50,
-              'text-wrap': 'ellipsis',
-              'text-max-width': '80px',
-            }
-          },
-          {
             selector: 'edge[type="DEPENDS_ON_JOB"]',
             style: {
               'width': 2,
               'line-color': '#94A3B8',
               'target-arrow-color': '#94A3B8',
               'target-arrow-shape': 'triangle',
-              'curve-style': 'bezier'
-            }
-          },
-          {
-            selector: 'edge[type="INPUT_FILE"]',
-            style: {
-              'width': 1.5,
-              'line-color': '#10B981',
-              'target-arrow-color': '#10B981',
-              'target-arrow-shape': 'triangle',
               'curve-style': 'bezier',
-              'line-style': 'dashed',
-            }
-          },
-          {
-            selector: 'edge[type="OUTPUT_FILE"]',
-            style: {
-              'width': 1.5,
-              'line-color': '#F97316',
-              'target-arrow-color': '#F97316',
-              'target-arrow-shape': 'triangle',
-              'curve-style': 'bezier',
-              'line-style': 'dashed',
+              'label': 'data(sourceFile)',
+              'font-size': '8px',
+              'color': '#64748B',
+              'text-rotation': 'autorotate',
+              'text-background-color': '#fff',
+              'text-background-opacity': 1,
+              'text-background-padding': '2px',
             }
           },
           {
@@ -371,18 +327,6 @@ function JobTrace() {
           html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">作业名称</span><span>${p.jobName || '-'}</span></div>`;
           html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">子系统</span><span>${p.projectName || '-'}</span></div>`;
           html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">脚本名称</span><span>${p.scriptName || '-'}</span></div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">状态</span><span>${p.status || '-'}</span></div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">自动启动</span><span>${p.autoStartTime || '-'}</span></div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">最近启动</span><span>${p.latestStartTime || '-'}</span></div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">最近结束</span><span>${p.latestEndTime || '-'}</span></div>`;
-          html += `</div>`;
-        } else if (nodeData.type === 'file' && nodeData.fileProperties) {
-          const f = nodeData.fileProperties;
-          html = `<div class="cy-tooltip"><div class="cy-tooltip-title">文件信息</div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件路径</span><span>${f.filePath || '-'}</span></div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件类型</span><span>${f.fileType || '-'}</span></div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件分类</span><span>${f.fileCategory || '-'}</span></div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">业务描述</span><span>${f.description || '-'}</span></div>`;
           html += `</div>`;
         }
 
@@ -402,7 +346,44 @@ function JobTrace() {
         }
       });
 
+      cyRef.current.on('mouseover', 'edge', (event) => {
+        const edge = event.target;
+        const edgeData = edge.data();
+        let html = '';
+
+        if (edgeData.sourceFile || edgeData.receivedFile) {
+          html = `<div class="cy-tooltip"><div class="cy-tooltip-title">文件传递信息</div>`;
+          if (edgeData.sourceFile) {
+            html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">源文件</span><span>${edgeData.sourceFile}</span></div>`;
+          }
+          if (edgeData.receivedFile) {
+            html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">目标文件</span><span>${edgeData.receivedFile}</span></div>`;
+          }
+          html += `</div>`;
+        }
+
+        if (html) {
+          removeCyTooltip();
+          const containerRect = cyContainerRef.current.getBoundingClientRect();
+          const midPoint = edge.midpoint();
+          const renderedPos = edge.cy().zoom() * midPoint;
+          cyTooltipEl = document.createElement('div');
+          cyTooltipEl.className = 'cy-tooltip-container';
+          cyTooltipEl.innerHTML = html;
+          cyTooltipEl.style.position = 'fixed';
+          cyTooltipEl.style.left = `${containerRect.left + renderedPos.x}px`;
+          cyTooltipEl.style.top = `${containerRect.top + renderedPos.y - 10}px`;
+          cyTooltipEl.style.transform = 'translate(-50%, -100%)';
+          cyTooltipEl.style.zIndex = '10000';
+          document.body.appendChild(cyTooltipEl);
+        }
+      });
+
       cyRef.current.on('mouseout', 'node', () => {
+        removeCyTooltip();
+      });
+
+      cyRef.current.on('mouseout', 'edge', () => {
         removeCyTooltip();
       });
 
@@ -616,10 +597,6 @@ function JobTrace() {
                 <span className="label">脚本:</span>
                 <span className="value">{result.targetJob.scriptName}</span>
               </div>
-              <div className="info-item">
-                <span className="label">状态:</span>
-                <span className="value status">{result.targetJob.status}</span>
-              </div>
             </div>
           </div>
 
@@ -681,10 +658,7 @@ function JobTrace() {
             <h3>拓扑图 - 节点: {filteredGraphData.nodes.length}, 边: {filteredGraphData.edges.length}</h3>
             <div className="graph-legend">
               <span className="legend-item"><span className="legend-dot job-dot"></span>作业</span>
-              <span className="legend-item"><span className="legend-dot file-dot"></span>文件</span>
-              <span className="legend-item"><span className="legend-line dep-line"></span>依赖</span>
-              <span className="legend-item"><span className="legend-line input-line"></span>输入文件</span>
-              <span className="legend-item"><span className="legend-line output-line"></span>输出文件</span>
+              <span className="legend-item"><span className="legend-line dep-line"></span>依赖（边上显示传递文件）</span>
             </div>
           </div>
           <div ref={cyContainerRef} className="cy-container" />
@@ -710,10 +684,6 @@ function JobTrace() {
           <div className="path-tooltip-row"><span className="path-tooltip-label">作业名称</span><span>{tooltip.content.jobName}</span></div>
           <div className="path-tooltip-row"><span className="path-tooltip-label">子系统</span><span>{tooltip.content.projectName}</span></div>
           <div className="path-tooltip-row"><span className="path-tooltip-label">脚本名称</span><span>{tooltip.content.scriptName}</span></div>
-          <div className="path-tooltip-row"><span className="path-tooltip-label">状态</span><span>{tooltip.content.status}</span></div>
-          <div className="path-tooltip-row"><span className="path-tooltip-label">自动启动</span><span>{tooltip.content.autoStartTime || '-'}</span></div>
-          <div className="path-tooltip-row"><span className="path-tooltip-label">最近启动</span><span>{tooltip.content.latestStartTime || '-'}</span></div>
-          <div className="path-tooltip-row"><span className="path-tooltip-label">最近结束</span><span>{tooltip.content.latestEndTime || '-'}</span></div>
         </div>
       )}
     </div>

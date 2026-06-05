@@ -1,8 +1,7 @@
-
 """
 生成作业关系调度的mock数据
-- 生成4个工程内部作业关系调度文件，每个1000条数据（包含时间字段）
-- 生成1个工程间作业关系调度文件，1000条数据
+- 生成4个工程内部作业关系调度文件，每个1000条数据
+- 生成1个工程间作业关系调度文件，1000条数据（包含源文件/目标文件信息）
 - 生成工程mock表（子系统名称就是工程名称）
 - 生成文件节点和文件-作业关系边
 - 使用标准csv库避免pandas性能问题
@@ -11,6 +10,7 @@
 1. 链路结构完整：每个作业有1-3个上游依赖，形成多层级链路
 2. 跨工程依赖引用真实存在的作业名称
 3. 每个作业支持多个上游依赖（空格分隔）
+4. 跨系统作业通过文件传递，包含源文件和目标文件信息
 """
 
 import os
@@ -22,7 +22,6 @@ OUTPUT_DIR = 'data'
 ENGINEERS = ['ENGINEER_A', 'ENGINEER_B', 'ENGINEER_C', 'ENGINEER_D']
 ENGINEER_JOBS_COUNT = 1000
 CROSS_ENGINEER_JOBS_COUNT = 1000
-FILES_PER_JOB = 2
 
 JOB_TYPES = ['cd', 'exp', 'proc', 'load', 'transform']
 
@@ -33,8 +32,6 @@ BUSINESS_DOMAINS = [
     'PRF_CMPGN', 'PRF_CONF', 'PRF_COPR', 'PRF_CS', 'PRF_CUST',
     'PRF_CUS', 'PRF_DBOC', 'PRF_DCCS', 'PRF_DCCY', 'PRF_DESK'
 ]
-
-SUFFIXES = ['CD', 'EXP', 'PROC', 'LOAD', 'TRANSFORM']
 
 APPLICATION_SYSTEMS = ['应用系统A', '应用系统B', '应用系统C', '应用系统D']
 
@@ -53,22 +50,16 @@ def generate_job_name(engineer, job_type, domain, index):
     return f"job_{eng_suffix}_{job_type}_{domain}_{index}"
 
 
-def generate_random_time(base_date, min_hours=0, max_hours=72):
-    hours = random.randint(min_hours, max_hours)
-    return (base_date + timedelta(hours=hours)).strftime('%Y-%m-%d %H:%M:%S')
-
-
 def generate_internal_engineering_jobs(engineer, count):
     """生成工程内部作业关系，确保链路完整
     
     策略：
     1. 先生成基础作业（无依赖），约20%
     2. 后续作业从已有作业中选择1-3个作为上游
-    3. 每个作业记录所有上游依赖（用逗号分隔）
+    3. 每个作业记录所有上游依赖（用空格分隔）
     """
     jobs = []
     all_job_names = []
-    base_date = datetime(2026, 4, 1, 0, 0, 0)
     
     base_jobs_count = max(50, count // 5)
     
@@ -78,17 +69,7 @@ def generate_internal_engineering_jobs(engineer, count):
         
         script_name = f"{job_name}.{random.choice(SCRIPT_TYPES)}"
         
-        auto_start_time = ''
-        if random.random() < 0.05:
-            auto_start_time = generate_random_time(base_date, 0, 24)
-        
-        latest_start_time = ''
-        latest_end_time = ''
-        if random.random() < 0.05:
-            latest_start_time = generate_random_time(base_date, 24, 48)
-            latest_end_time = generate_random_time(base_date, 48, 72)
-        
-        jobs.append([i, engineer, job_name, script_name, '', auto_start_time, latest_start_time, latest_end_time])
+        jobs.append([i, engineer, job_name, script_name, ''])
     
     for i in range(base_jobs_count + 1, count + 1):
         job_type = random.choice(JOB_TYPES)
@@ -101,14 +82,7 @@ def generate_internal_engineering_jobs(engineer, count):
         upstream_jobs = random.sample(all_job_names, upstream_count)
         upstream_job_str = ' '.join(upstream_jobs)
         
-        auto_start_time = ''
-        latest_start_time = ''
-        latest_end_time = ''
-        if random.random() < 0.05:
-            latest_start_time = generate_random_time(base_date, 24, 48)
-            latest_end_time = generate_random_time(base_date, 48, 72)
-        
-        jobs.append([i, engineer, job_name, script_name, upstream_job_str, auto_start_time, latest_start_time, latest_end_time])
+        jobs.append([i, engineer, job_name, script_name, upstream_job_str])
         all_job_names.append(job_name)
     
     return jobs, all_job_names
@@ -117,7 +91,10 @@ def generate_internal_engineering_jobs(engineer, count):
 def generate_cross_engineering_jobs(engineers, all_jobs_by_engineer, count):
     """生成工程间作业关系，确保引用真实存在的作业
     
-    关键：从各工程实际存在的作业中选择，避免断链
+    关键：跨系统作业通过文件传递
+    - 上游作业生成目标文件(source_file)
+    - 下游作业将目标文件作为源文件(received_file)导入后执行
+    - 文件名使用统一的命名规则，确保上下游文件关联
     """
     jobs = []
     step_index = 1
@@ -131,13 +108,12 @@ def generate_cross_engineering_jobs(engineers, all_jobs_by_engineer, count):
         
         dependency_type = 'EXTERNAL'
         
-        upstream_file = ''
-        received_file = ''
-        if random.random() < 0.7:
-            upstream_file = f"f_{upstream_job.split('_')[-2]}_{random.randint(1000, 9999)}.csv"
-            received_file = f"f_{downstream_job.split('_')[-2]}_d_{random.randint(1000, 9999)}.csv"
+        file_ext = random.choice(['csv', 'txt', 'dat', 'xml'])
+        file_seq = random.randint(1000, 9999)
+        source_file = f"{upstream_job}_output_{file_seq}.{file_ext}"
+        received_file = source_file
         
-        jobs.append([step_index, upstream_engineer, downstream_engineer, upstream_job, downstream_job, dependency_type, upstream_file, received_file])
+        jobs.append([step_index, upstream_engineer, downstream_engineer, upstream_job, downstream_job, dependency_type, source_file, received_file])
         step_index += 1
     
     return jobs
@@ -193,12 +169,12 @@ def main():
     for engineer in ENGINEERS:
         data, job_names = generate_internal_engineering_jobs(engineer, ENGINEER_JOBS_COUNT)
         all_jobs_by_engineer[engineer] = job_names
-        headers = ['操作步骤序号', '子系统名称', '作业名称', '脚本名称', '依赖作业', 'auto_start_time', 'latest_start_time', 'latest_end_time']
+        headers = ['操作步骤序号', '子系统名称', '作业名称', '脚本名称', '依赖作业']
         file_path = os.path.join(OUTPUT_DIR, 'internal_jobs', f'{engineer}_internal_jobs.csv')
         write_csv_file(file_path, headers, data)
     
     data = generate_cross_engineering_jobs(ENGINEERS, all_jobs_by_engineer, CROSS_ENGINEER_JOBS_COUNT)
-    headers = ['操作步骤序号', '上游工程', '下游工程', '上游作业名称', '本作业名称', '依赖类型', '上游发送的文件名称', '本系统接收的文件名称']
+    headers = ['操作步骤序号', '上游工程', '下游工程', '上游作业名称', '本作业名称', '依赖类型', '源文件名称', '目标文件名称']
     file_path = os.path.join(OUTPUT_DIR, 'cross_jobs', 'cross_engineer_jobs.csv')
     write_csv_file(file_path, headers, data)
     
