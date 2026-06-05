@@ -10,6 +10,7 @@ from src.models.project_model import INDEX_CREATION_QUERY as PROJECT_INDEX_CREAT
 from src.models.file_model import TAG_CREATION_QUERY as FILE_TAG_CREATION_QUERY
 from src.models.file_model import INDEX_CREATION_QUERY as FILE_INDEX_CREATION_QUERY
 from src.models.edge_model import EDGE_CREATION_QUERIES
+from src.models.edge_model import EDGE_INDEX_CREATION_QUERIES
 from src.services.nebula_connection import NebulaConnection
 
 
@@ -27,8 +28,12 @@ class SchemaManager:
             ('Project', PROJECT_INDEX_CREATION_QUERY),
             ('File', FILE_INDEX_CREATION_QUERY)
         ]
+        self.edge_index_definitions = [
+            (name, query) for name, query in EDGE_INDEX_CREATION_QUERIES.items()
+        ]
         self.tag_names = ['job', 'project', 'file']
         self.index_names = ['job_name_index', 'job_project_name_index', 'project_name_index', 'file_name_index']
+        self.edge_index_names = list(EDGE_INDEX_CREATION_QUERIES.keys())
         self.edge_names = ['BELONGS_TO', 'DEPENDS_ON_JOB', 'INPUT_FILE', 'OUTPUT_FILE']
     
     def create_schema(self):
@@ -58,16 +63,28 @@ class SchemaManager:
                 print("边类型创建成功")
                 
                 # 创建索引
-                print("\n创建索引...")
+                print("\n创建标签索引...")
                 self._execute_queries(session, self.index_definitions, '索引')
-                print("索引创建成功")
+                print("标签索引创建成功")
                 
-                # 重建索引
-                print("\n重建索引...")
+                # 创建边索引
+                print("\n创建边索引...")
+                self._execute_queries(session, self.edge_index_definitions, '边索引')
+                print("边索引创建成功")
+                
+                # 重建标签索引
+                print("\n重建标签索引...")
                 for index_name in self.index_names:
                     rebuild_query = f'REBUILD TAG INDEX {index_name}'
                     result = session.execute(rebuild_query)
-                    print(f"重建索引 {index_name}... 状态: {result.is_succeeded()}")
+                    print(f"重建标签索引 {index_name}... 状态: {result.is_succeeded()}")
+                
+                # 重建边索引
+                print("\n重建边索引...")
+                for index_name in self.edge_index_names:
+                    rebuild_query = f'REBUILD EDGE INDEX {index_name}'
+                    result = session.execute(rebuild_query)
+                    print(f"重建边索引 {index_name}... 状态: {result.is_succeeded()}")
                 
                 # 再次等待同步
                 print("\n再次等待 Schema 同步（3秒）...")
@@ -91,8 +108,12 @@ class SchemaManager:
                     return False
                 
                 # 删除索引
-                print("\n删除索引...")
+                print("\n删除标签索引...")
                 self._execute_drop_queries(session, self.index_names, 'TAG INDEX')
+                
+                # 删除边索引
+                print("\n删除边索引...")
+                self._execute_drop_queries(session, self.edge_index_names, 'EDGE INDEX')
                 
                 # 删除边类型
                 print("\n删除边类型...")
@@ -141,11 +162,13 @@ class SchemaManager:
         Args:
             session: NebulaGraph 会话
             items: 要删除的项目列表
-            item_type: 项目类型 (TAG, EDGE, TAG INDEX)
+            item_type: 项目类型 (TAG, EDGE, TAG INDEX, EDGE INDEX)
         """
         for item in items:
             if item_type == 'TAG INDEX':
                 query = f'DROP TAG INDEX IF EXISTS {item}'
+            elif item_type == 'EDGE INDEX':
+                query = f'DROP EDGE INDEX IF EXISTS {item}'
             else:
                 query = f'DROP {item_type} IF EXISTS {item}'
             

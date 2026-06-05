@@ -177,10 +177,31 @@ class MockDataImporter:
         )
     
     def import_cross_dependencies(self):
+        """从cross_jobs和files.csv推导跨系统作业依赖关系
+        
+        cross_jobs仅包含文件信息（源文件、目标文件），不含作业名称。
+        通过files.csv中的文件-作业关联关系推导出上下游作业。
+        """
         csv_files = self._find_csv_files('cross_jobs')
         if not csv_files:
             print("cross_jobs 子目录中没有 CSV 文件")
             return
+        
+        # 先从files.csv构建文件名到作业的映射
+        file_csv_files = self._find_csv_files('files')
+        file_to_jobs = {}  # file_name -> list of {job_name, direction, project_name}
+        for file_path in file_csv_files:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    fn = row['file_name']
+                    if fn not in file_to_jobs:
+                        file_to_jobs[fn] = []
+                    file_to_jobs[fn].append({
+                        'job_name': row['job_name'],
+                        'direction': row['direction'],
+                        'project_name': row['project_name']
+                    })
         
         all_dependencies = []
         for file_path in csv_files:
@@ -188,13 +209,35 @@ class MockDataImporter:
             with open(file_path, 'r', encoding='utf-8') as f:
                 reader = csv.DictReader(f)
                 for row in reader:
-                    all_dependencies.append({
-                        'source_job': row['上游作业名称'],
-                        'target_job': row['本作业名称'],
-                        'dependency_type': "EXTERNAL",
-                        'upstream_file_name': row.get('源文件名称', ''),
-                        'received_file_name': row.get('目标文件名称', '')
-                    })
+                    source_file = row.get('源文件名称', '')
+                    received_file = row.get('目标文件名称', '')
+                    
+                    # 从files.csv查找源文件对应的output作业
+                    source_jobs = file_to_jobs.get(source_file, [])
+                    upstream_job = None
+                    for fj in source_jobs:
+                        if fj['direction'] == 'output':
+                            upstream_job = fj['job_name']
+                            break
+                    
+                    # 从files.csv查找目标文件对应的input作业
+                    received_jobs = file_to_jobs.get(received_file, [])
+                    downstream_job = None
+                    for fj in received_jobs:
+                        if fj['direction'] == 'input':
+                            downstream_job = fj['job_name']
+                            break
+                    
+                    if upstream_job and downstream_job:
+                        all_dependencies.append({
+                            'source_job': upstream_job,
+                            'target_job': downstream_job,
+                            'dependency_type': "EXTERNAL",
+                            'upstream_file_name': source_file,
+                            'received_file_name': received_file
+                        })
+                    else:
+                        print(f"  跳过: 源文件={source_file}(作业={upstream_job}), 目标文件={received_file}(作业={downstream_job})")
         
         if not all_dependencies:
             print("没有工程间依赖关系")

@@ -502,9 +502,68 @@ public class NebulaService {
                 executeUseSpace(session);
                 List<GraphEdge> edges = batchQueryGraphEdges(session, allJobNames);
 
+                // 将跨系统依赖边拆分为 job->file->file->job，文件作为中间节点
+                List<GraphEdge> newEdges = new ArrayList<>();
+                Set<String> fileNodeIds = new HashSet<>();
+                for (GraphEdge edge : edges) {
+                    if (edge.getSourceFile() != null && !edge.getSourceFile().isEmpty()) {
+                        // 跨系统依赖：拆分为 sourceJob -> sourceFile -> receivedFile -> targetJob
+                        String srcFileId = "file_" + edge.getSource() + "_" + edge.getSourceFile();
+                        String rcvFileId = "file_" + edge.getTarget() + "_" + edge.getReceivedFile();
+
+                        // 添加文件节点
+                        if (!fileNodeIds.contains(srcFileId)) {
+                            fileNodeIds.add(srcFileId);
+                            nodeMap.put(srcFileId, GraphNode.builder()
+                                    .id(srcFileId)
+                                    .type("file")
+                                    .label(edge.getSourceFile())
+                                    .fileProperties(FileInfo.builder()
+                                            .fileName(edge.getSourceFile())
+                                            .projectName(null)
+                                            .build())
+                                    .build());
+                        }
+                        if (!fileNodeIds.contains(rcvFileId)) {
+                            fileNodeIds.add(rcvFileId);
+                            nodeMap.put(rcvFileId, GraphNode.builder()
+                                    .id(rcvFileId)
+                                    .type("file")
+                                    .label(edge.getReceivedFile())
+                                    .fileProperties(FileInfo.builder()
+                                            .fileName(edge.getReceivedFile())
+                                            .projectName(null)
+                                            .build())
+                                    .build());
+                        }
+
+                        // sourceJob -> sourceFile
+                        newEdges.add(GraphEdge.builder()
+                                .source(edge.getSource())
+                                .target(srcFileId)
+                                .type("OUTPUT_FILE")
+                                .build());
+                        // sourceFile -> receivedFile
+                        newEdges.add(GraphEdge.builder()
+                                .source(srcFileId)
+                                .target(rcvFileId)
+                                .type("FILE_TRANSFER")
+                                .build());
+                        // receivedFile -> targetJob
+                        newEdges.add(GraphEdge.builder()
+                                .source(rcvFileId)
+                                .target(edge.getTarget())
+                                .type("INPUT_FILE")
+                                .build());
+                    } else {
+                        // 内部依赖：保持原样
+                        newEdges.add(edge);
+                    }
+                }
+
                 return GraphData.builder()
                         .nodes(new ArrayList<>(nodeMap.values()))
-                        .edges(edges)
+                        .edges(newEdges)
                         .build();
             }
         } catch (Exception e) {
@@ -894,6 +953,39 @@ public class NebulaService {
                     }
                 }
 
+                // 查询文件关联的作业名称：通过 INPUT_FILE 和 OUTPUT_FILE 边
+                Map<String, List<String>> fileToJobs = new HashMap<>();
+                try {
+                    // OUTPUT_FILE: job -> file，查找所有 OUTPUT_FILE 边
+                    ResultSet outputRs = session.execute(
+                            "LOOKUP ON OUTPUT_FILE YIELD src(edge) AS job, dst(edge) AS file");
+                    if (outputRs.isSucceeded()) {
+                        for (int i = 0; i < outputRs.rowsSize(); i++) {
+                            ResultSet.Record record = outputRs.rowValues(i);
+                            String job = getStringValue(record, "job");
+                            String file = getStringValue(record, "file");
+                            if (job != null && file != null) {
+                                fileToJobs.computeIfAbsent(file, k -> new ArrayList<>()).add(job);
+                            }
+                        }
+                    }
+                    // INPUT_FILE: file -> job，查找所有 INPUT_FILE 边
+                    ResultSet inputRs = session.execute(
+                            "LOOKUP ON INPUT_FILE YIELD src(edge) AS file, dst(edge) AS job");
+                    if (inputRs.isSucceeded()) {
+                        for (int i = 0; i < inputRs.rowsSize(); i++) {
+                            ResultSet.Record record = inputRs.rowValues(i);
+                            String file = getStringValue(record, "file");
+                            String job = getStringValue(record, "job");
+                            if (file != null && job != null) {
+                                fileToJobs.computeIfAbsent(file, k -> new ArrayList<>()).add(job);
+                            }
+                        }
+                    }
+                } catch (IOErrorException e) {
+                    log.error("查询文件关联作业IO异常: {}", e.getMessage());
+                }
+
                 if (!fileVids.isEmpty()) {
                     List<String> vidList = new ArrayList<>(fileVids);
                     int batchSize = 200;
@@ -912,12 +1004,15 @@ public class NebulaService {
                                 ResultSet.Record record = fetchRs.rowValues(i);
                                 String fileName = getStringValue(record, "file.file_name");
                                 if (fileName != null && !fileName.isEmpty() && !fileName.equals("NULL")) {
+                                    // FETCH PROP ON file 返回的 VID 就是文件名
+                                    List<String> jobs = fileToJobs.getOrDefault(fileName, new ArrayList<>());
                                     allFiles.add(FileInfo.builder()
                                             .fileName(fileName)
                                             .fileType(getStringValue(record, "file.file_type"))
                                             .fileCategory(getStringValue(record, "file.file_category"))
                                             .description(getStringValue(record, "file.description"))
                                             .projectName(getStringValue(record, "file.project_name"))
+                                            .jobNames(jobs)
                                             .build());
                                 }
                             }

@@ -301,6 +301,7 @@ function FileSearch() {
                         文件分类{getSortIndicator('fileCategory')}
                       </th>
                       <th>子系统名称</th>
+                      <th>关联作业</th>
                       <th>描述</th>
                     </tr>
                   </thead>
@@ -311,6 +312,7 @@ function FileSearch() {
                         <td>{file.fileType}</td>
                         <td>{file.fileCategory}</td>
                         <td>{file.projectName || '-'}</td>
+                        <td>{file.jobNames && file.jobNames.length > 0 ? file.jobNames.join(', ') : '-'}</td>
                         <td>{file.description || '-'}</td>
                       </tr>
                     ))}

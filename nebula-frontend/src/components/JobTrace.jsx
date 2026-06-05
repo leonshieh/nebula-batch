@@ -234,9 +234,10 @@ function JobTrace() {
         ...filteredGraphData.nodes.map(node => ({
           data: {
             id: node.id,
-            label: node.label,
+            label: node.type === 'file' ? (node.label || node.id) : node.label,
             type: node.type,
             properties: node.properties,
+            fileProperties: node.fileProperties,
           }
         })),
         ...filteredGraphData.edges.map(edge => ({
@@ -272,6 +273,23 @@ function JobTrace() {
             }
           },
           {
+            selector: 'node[type="file"]',
+            style: {
+              'background-color': '#F59E0B',
+              'label': 'data(label)',
+              'text-valign': 'center',
+              'text-halign': 'center',
+              'color': '#fff',
+              'font-size': '8px',
+              'shape': 'roundrectangle',
+              'width': 'label',
+              'height': 'label',
+              'padding': '6px',
+              'text-wrap': 'ellipsis',
+              'text-max-width': '100px',
+            }
+          },
+          {
             selector: 'edge[type="DEPENDS_ON_JOB"]',
             style: {
               'width': 2,
@@ -279,13 +297,38 @@ function JobTrace() {
               'target-arrow-color': '#94A3B8',
               'target-arrow-shape': 'triangle',
               'curve-style': 'bezier',
-              'label': 'data(sourceFile)',
-              'font-size': '8px',
-              'color': '#64748B',
-              'text-rotation': 'autorotate',
-              'text-background-color': '#fff',
-              'text-background-opacity': 1,
-              'text-background-padding': '2px',
+            }
+          },
+          {
+            selector: 'edge[type="OUTPUT_FILE"]',
+            style: {
+              'width': 1.5,
+              'line-color': '#F59E0B',
+              'target-arrow-color': '#F59E0B',
+              'target-arrow-shape': 'triangle',
+              'curve-style': 'bezier',
+              'line-style': 'dashed',
+            }
+          },
+          {
+            selector: 'edge[type="FILE_TRANSFER"]',
+            style: {
+              'width': 2,
+              'line-color': '#EF4444',
+              'target-arrow-color': '#EF4444',
+              'target-arrow-shape': 'triangle',
+              'curve-style': 'bezier',
+            }
+          },
+          {
+            selector: 'edge[type="INPUT_FILE"]',
+            style: {
+              'width': 1.5,
+              'line-color': '#10B981',
+              'target-arrow-color': '#10B981',
+              'target-arrow-shape': 'triangle',
+              'curve-style': 'bezier',
+              'line-style': 'dashed',
             }
           },
           {
@@ -328,6 +371,15 @@ function JobTrace() {
           html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">子系统</span><span>${p.projectName || '-'}</span></div>`;
           html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">脚本名称</span><span>${p.scriptName || '-'}</span></div>`;
           html += `</div>`;
+        } else if (nodeData.type === 'file') {
+          const fp = nodeData.fileProperties || {};
+          html = `<div class="cy-tooltip"><div class="cy-tooltip-title">文件信息</div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件名称</span><span>${fp.fileName || nodeData.label || '-'}</span></div>`;
+          if (fp.fileType) html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件类型</span><span>${fp.fileType}</span></div>`;
+          if (fp.fileCategory) html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件分类</span><span>${fp.fileCategory}</span></div>`;
+          if (fp.projectName) html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">子系统</span><span>${fp.projectName}</span></div>`;
+          if (fp.description) html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">描述</span><span>${fp.description}</span></div>`;
+          html += `</div>`;
         }
 
         if (html) {
@@ -351,7 +403,25 @@ function JobTrace() {
         const edgeData = edge.data();
         let html = '';
 
-        if (edgeData.sourceFile || edgeData.receivedFile) {
+        if (edgeData.type === 'DEPENDS_ON_JOB') {
+          html = `<div class="cy-tooltip"><div class="cy-tooltip-title">内部依赖</div>`;
+          html += `</div>`;
+        } else if (edgeData.type === 'OUTPUT_FILE') {
+          html = `<div class="cy-tooltip"><div class="cy-tooltip-title">输出文件</div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">作业</span><span>${edgeData.source}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">输出文件</span><span>${edgeData.target}</span></div>`;
+          html += `</div>`;
+        } else if (edgeData.type === 'FILE_TRANSFER') {
+          html = `<div class="cy-tooltip"><div class="cy-tooltip-title">文件传递</div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">源文件</span><span>${edgeData.source}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">目标文件</span><span>${edgeData.target}</span></div>`;
+          html += `</div>`;
+        } else if (edgeData.type === 'INPUT_FILE') {
+          html = `<div class="cy-tooltip"><div class="cy-tooltip-title">输入文件</div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">输入文件</span><span>${edgeData.source}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">作业</span><span>${edgeData.target}</span></div>`;
+          html += `</div>`;
+        } else if (edgeData.sourceFile || edgeData.receivedFile) {
           html = `<div class="cy-tooltip"><div class="cy-tooltip-title">文件传递信息</div>`;
           if (edgeData.sourceFile) {
             html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">源文件</span><span>${edgeData.sourceFile}</span></div>`;
@@ -658,7 +728,9 @@ function JobTrace() {
             <h3>拓扑图 - 节点: {filteredGraphData.nodes.length}, 边: {filteredGraphData.edges.length}</h3>
             <div className="graph-legend">
               <span className="legend-item"><span className="legend-dot job-dot"></span>作业</span>
-              <span className="legend-item"><span className="legend-line dep-line"></span>依赖（边上显示传递文件）</span>
+              <span className="legend-item"><span className="legend-dot" style={{backgroundColor: '#F59E0B', display: 'inline-block', width: '10px', height: '10px', borderRadius: '2px'}}></span>文件</span>
+              <span className="legend-item"><span className="legend-line dep-line"></span>内部依赖</span>
+              <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '2px', backgroundColor: '#EF4444', verticalAlign: 'middle'}}></span>文件传递</span>
             </div>
           </div>
           <div ref={cyContainerRef} className="cy-container" />

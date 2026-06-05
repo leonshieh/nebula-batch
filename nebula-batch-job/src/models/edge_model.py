@@ -9,6 +9,13 @@ EDGE_CREATION_QUERIES = {
     'OUTPUT_FILE': 'CREATE EDGE IF NOT EXISTS OUTPUT_FILE(created_at timestamp)'
 }
 
+# 边索引创建语句
+EDGE_INDEX_CREATION_QUERIES = {
+    'input_file_index': 'CREATE EDGE INDEX IF NOT EXISTS input_file_index ON INPUT_FILE()',
+    'output_file_index': 'CREATE EDGE INDEX IF NOT EXISTS output_file_index ON OUTPUT_FILE()',
+    'depends_on_job_index': 'CREATE EDGE INDEX IF NOT EXISTS depends_on_job_index ON DEPENDS_ON_JOB(dependency_type(50))'
+}
+
 # 边插入语句模板
 EDGE_INSERT_TEMPLATES = {
     'BELONGS_TO': 'INSERT EDGE BELONGS_TO() VALUES "{job_name}"->"{project_name}":()',
