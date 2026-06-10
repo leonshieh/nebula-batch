@@ -370,6 +370,21 @@ function JobTrace() {
           html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">作业名称</span><span>${p.jobName || '-'}</span></div>`;
           html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">子系统</span><span>${p.projectName || '-'}</span></div>`;
           html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">脚本名称</span><span>${p.scriptName || '-'}</span></div>`;
+          // 关联文件信息
+          const outputFiles = nodeData.outputFiles || [];
+          const inputFiles = nodeData.inputFiles || [];
+          if (outputFiles.length > 0) {
+            html += `<div class="cy-tooltip-section"><span class="cy-tooltip-label">输出文件</span></div>`;
+            outputFiles.forEach(f => {
+              html += `<div class="cy-tooltip-row cy-tooltip-file"><span>${f}</span></div>`;
+            });
+          }
+          if (inputFiles.length > 0) {
+            html += `<div class="cy-tooltip-section"><span class="cy-tooltip-label">输入文件</span></div>`;
+            inputFiles.forEach(f => {
+              html += `<div class="cy-tooltip-row cy-tooltip-file"><span>${f}</span></div>`;
+            });
+          }
           html += `</div>`;
         } else if (nodeData.type === 'file') {
           const fp = nodeData.fileProperties || {};
@@ -412,9 +427,9 @@ function JobTrace() {
           html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">输出文件</span><span>${edgeData.target}</span></div>`;
           html += `</div>`;
         } else if (edgeData.type === 'FILE_TRANSFER') {
-          html = `<div class="cy-tooltip"><div class="cy-tooltip-title">文件传递</div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">源文件</span><span>${edgeData.source}</span></div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">目标文件</span><span>${edgeData.target}</span></div>`;
+          html = `<div class="cy-tooltip"><div class="cy-tooltip-title">跨系统文件传递</div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件</span><span>${edgeData.source}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">目标作业</span><span>${edgeData.target}</span></div>`;
           html += `</div>`;
         } else if (edgeData.type === 'INPUT_FILE') {
           html = `<div class="cy-tooltip"><div class="cy-tooltip-title">输入文件</div>`;
@@ -730,7 +745,9 @@ function JobTrace() {
               <span className="legend-item"><span className="legend-dot job-dot"></span>作业</span>
               <span className="legend-item"><span className="legend-dot" style={{backgroundColor: '#F59E0B', display: 'inline-block', width: '10px', height: '10px', borderRadius: '2px'}}></span>文件</span>
               <span className="legend-item"><span className="legend-line dep-line"></span>内部依赖</span>
-              <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '2px', backgroundColor: '#EF4444', verticalAlign: 'middle'}}></span>文件传递</span>
+              <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '2px', backgroundColor: '#F59E0B', verticalAlign: 'middle', borderTop: '2px dashed #F59E0B', height: '0'}}></span>输出文件</span>
+              <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '2px', backgroundColor: '#10B981', verticalAlign: 'middle', borderTop: '2px dashed #10B981', height: '0'}}></span>输入文件</span>
+              <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '2px', backgroundColor: '#EF4444', verticalAlign: 'middle'}}></span>跨系统传递</span>
             </div>
           </div>
           <div ref={cyContainerRef} className="cy-container" />

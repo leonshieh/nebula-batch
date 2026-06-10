@@ -430,6 +430,26 @@
   word-break: break-all;
 }
 
+.cy-tooltip-section {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #eee;
+}
+
+.cy-tooltip-section .cy-tooltip-label {
+  font-weight: 600;
+  color: #0366d6;
+}
+
+.cy-tooltip-file {
+  padding-left: 8px;
+}
+
+.cy-tooltip-file span {
+  color: #555;
+  font-size: 11px;
+}
+
 .graph-legend {
   display: flex;
   gap: 16px;

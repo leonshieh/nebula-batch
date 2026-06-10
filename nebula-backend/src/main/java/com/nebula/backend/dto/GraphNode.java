@@ -5,6 +5,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
+
 @Data
 @Builder
 @NoArgsConstructor
@@ -15,4 +17,6 @@ public class GraphNode {
     private String label;
     private JobInfo properties;
     private FileInfo fileProperties;
+    private List<String> outputFiles;
+    private List<String> inputFiles;
 }

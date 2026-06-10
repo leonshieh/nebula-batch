@@ -500,70 +500,122 @@ public class NebulaService {
             session = nebulaPool.getSession(nebulaConfig.getUsername(), nebulaConfig.getPassword(), true);
             if (session != null) {
                 executeUseSpace(session);
-                List<GraphEdge> edges = batchQueryGraphEdges(session, allJobNames);
 
-                // 将跨系统依赖边拆分为 job->file->file->job，文件作为中间节点
-                List<GraphEdge> newEdges = new ArrayList<>();
-                Set<String> fileNodeIds = new HashSet<>();
-                for (GraphEdge edge : edges) {
-                    if (edge.getSourceFile() != null && !edge.getSourceFile().isEmpty()) {
-                        // 跨系统依赖：拆分为 sourceJob -> sourceFile -> receivedFile -> targetJob
-                        String srcFileId = "file_" + edge.getSource() + "_" + edge.getSourceFile();
-                        String rcvFileId = "file_" + edge.getTarget() + "_" + edge.getReceivedFile();
+                List<GraphEdge> edges = new ArrayList<>();
 
-                        // 添加文件节点
-                        if (!fileNodeIds.contains(srcFileId)) {
-                            fileNodeIds.add(srcFileId);
-                            nodeMap.put(srcFileId, GraphNode.builder()
-                                    .id(srcFileId)
-                                    .type("file")
-                                    .label(edge.getSourceFile())
-                                    .fileProperties(FileInfo.builder()
-                                            .fileName(edge.getSourceFile())
-                                            .projectName(null)
-                                            .build())
-                                    .build());
-                        }
-                        if (!fileNodeIds.contains(rcvFileId)) {
-                            fileNodeIds.add(rcvFileId);
-                            nodeMap.put(rcvFileId, GraphNode.builder()
-                                    .id(rcvFileId)
-                                    .type("file")
-                                    .label(edge.getReceivedFile())
-                                    .fileProperties(FileInfo.builder()
-                                            .fileName(edge.getReceivedFile())
-                                            .projectName(null)
-                                            .build())
-                                    .build());
-                        }
+                // 1. 查询作业间的依赖边
+                List<GraphEdge> depEdges = batchQueryGraphEdges(session, allJobNames);
 
-                        // sourceJob -> sourceFile
-                        newEdges.add(GraphEdge.builder()
-                                .source(edge.getSource())
-                                .target(srcFileId)
+                // 2. 查询所有作业的文件关联关系
+                Map<String, List<String>> jobOutputFiles = new HashMap<>();  // job -> [file_vid]
+                Map<String, List<String>> jobInputFiles = new HashMap<>();   // job -> [file_vid]
+                Map<String, String> fileToProject = new HashMap<>();         // file_vid -> project_name
+                queryJobFileRelations(session, allJobNames, jobOutputFiles, jobInputFiles, fileToProject);
+
+                // 3. 为所有关联文件创建节点
+                Set<String> allFileVids = new HashSet<>();
+                for (List<String> files : jobOutputFiles.values()) {
+                    allFileVids.addAll(files);
+                }
+                for (List<String> files : jobInputFiles.values()) {
+                    allFileVids.addAll(files);
+                }
+                // 批量获取文件属性
+                Map<String, FileInfo> fileInfoMap = batchFetchFileInfo(session, allFileVids);
+                for (String fileVid : allFileVids) {
+                    FileInfo fi = fileInfoMap.getOrDefault(fileVid, FileInfo.builder().fileName(fileVid).build());
+                    nodeMap.put(fileVid, GraphNode.builder()
+                            .id(fileVid)
+                            .type("file")
+                            .label(fi.getFileName() != null ? fi.getFileName() : fileVid)
+                            .fileProperties(fi)
+                            .build());
+                }
+
+                // 4. 添加作业-文件的边关系
+                // OUTPUT_FILE: job -> file
+                for (Map.Entry<String, List<String>> entry : jobOutputFiles.entrySet()) {
+                    String job = entry.getKey();
+                    for (String fileVid : entry.getValue()) {
+                        edges.add(GraphEdge.builder()
+                                .source(job)
+                                .target(fileVid)
                                 .type("OUTPUT_FILE")
                                 .build());
-                        // sourceFile -> receivedFile
-                        newEdges.add(GraphEdge.builder()
-                                .source(srcFileId)
-                                .target(rcvFileId)
-                                .type("FILE_TRANSFER")
-                                .build());
-                        // receivedFile -> targetJob
-                        newEdges.add(GraphEdge.builder()
-                                .source(rcvFileId)
-                                .target(edge.getTarget())
+                    }
+                }
+                // INPUT_FILE: file -> job
+                for (Map.Entry<String, List<String>> entry : jobInputFiles.entrySet()) {
+                    String job = entry.getKey();
+                    for (String fileVid : entry.getValue()) {
+                        edges.add(GraphEdge.builder()
+                                .source(fileVid)
+                                .target(job)
                                 .type("INPUT_FILE")
                                 .build());
+                    }
+                }
+
+                // 4.5 将文件关联信息设置到作业节点上
+                for (Map.Entry<String, List<String>> entry : jobOutputFiles.entrySet()) {
+                    GraphNode jobNode = nodeMap.get(entry.getKey());
+                    if (jobNode != null) {
+                        jobNode.setOutputFiles(entry.getValue());
+                    }
+                }
+                for (Map.Entry<String, List<String>> entry : jobInputFiles.entrySet()) {
+                    GraphNode jobNode = nodeMap.get(entry.getKey());
+                    if (jobNode != null) {
+                        jobNode.setInputFiles(entry.getValue());
+                    }
+                }
+
+                // 5. 标记跨系统文件传递的边
+                // 判断依据：文件的 project_name 与输入作业的 project_name 不同
+                Set<String> crossSystemEdges = new HashSet<>();
+                for (Map.Entry<String, List<String>> entry : jobInputFiles.entrySet()) {
+                    String inputJob = entry.getKey();
+                    String inputJobProject = null;
+                    JobInfo inputJobInfo = getJobInfoFromCache(nodeMap, inputJob);
+                    if (inputJobInfo != null) {
+                        inputJobProject = inputJobInfo.getProjectName();
+                    }
+                    for (String fileVid : entry.getValue()) {
+                        // 获取文件的 project_name
+                        GraphNode fileNode = nodeMap.get(fileVid);
+                        if (fileNode != null && fileNode.getFileProperties() != null) {
+                            String fileProject = fileNode.getFileProperties().getProjectName();
+                            if (fileProject != null && !fileProject.equals(inputJobProject)) {
+                                crossSystemEdges.add(fileVid + "->" + inputJob);
+                            }
+                        }
+                    }
+                }
+                // 更新跨系统边类型
+                edges.replaceAll(e -> {
+                    if ("INPUT_FILE".equals(e.getType()) && crossSystemEdges.contains(e.getSource() + "->" + e.getTarget())) {
+                        return GraphEdge.builder()
+                                .source(e.getSource())
+                                .target(e.getTarget())
+                                .type("FILE_TRANSFER")
+                                .build();
+                    }
+                    return e;
+                });
+
+                // 6. 处理 DEPENDS_ON_JOB 边
+                for (GraphEdge edge : depEdges) {
+                    if (edge.getSourceFile() != null && !edge.getSourceFile().isEmpty()) {
+                        // 跨系统依赖：已有文件节点和边，不再添加 DEPENDS_ON_JOB 边
                     } else {
-                        // 内部依赖：保持原样
-                        newEdges.add(edge);
+                        // 内部依赖：保留 DEPENDS_ON_JOB 边
+                        edges.add(edge);
                     }
                 }
 
                 return GraphData.builder()
                         .nodes(new ArrayList<>(nodeMap.values()))
-                        .edges(newEdges)
+                        .edges(edges)
                         .build();
             }
         } catch (Exception e) {
@@ -578,6 +630,103 @@ public class NebulaService {
                 .nodes(new ArrayList<>(nodeMap.values()))
                 .edges(new ArrayList<>())
                 .build();
+    }
+
+    private void queryJobFileRelations(Session session, Set<String> jobNames,
+                                        Map<String, List<String>> jobOutputFiles,
+                                        Map<String, List<String>> jobInputFiles,
+                                        Map<String, String> fileToProject) {
+        if (jobNames == null || jobNames.isEmpty()) {
+            return;
+        }
+        try {
+            String vertexList = jobNames.stream()
+                    .map(name -> "\"" + name + "\"")
+                    .collect(Collectors.joining(", "));
+
+            // OUTPUT_FILE: job -> file
+            String outputQuery = String.format(
+                    "GO FROM %s OVER OUTPUT_FILE YIELD id($^) AS job, id($$) AS file",
+                    vertexList);
+            ResultSet outputRs = session.execute(outputQuery);
+            if (outputRs.isSucceeded()) {
+                for (int i = 0; i < outputRs.rowsSize(); i++) {
+                    ResultSet.Record record = outputRs.rowValues(i);
+                    String job = getStringValue(record, "job");
+                    String file = getStringValue(record, "file");
+                    if (job != null && file != null) {
+                        jobOutputFiles.computeIfAbsent(job, k -> new ArrayList<>()).add(file);
+                    }
+                }
+            }
+
+            // INPUT_FILE: file -> job (REVERSELY: from job find input files)
+            // REVERSELY时: $^ = 遍历起点(job vid), $$ = 遍历到达点(file vid)
+            String inputQuery = String.format(
+                    "GO FROM %s OVER INPUT_FILE REVERSELY YIELD id($$) AS file, id($^) AS job",
+                    vertexList);
+            ResultSet inputRs = session.execute(inputQuery);
+            if (inputRs.isSucceeded()) {
+                for (int i = 0; i < inputRs.rowsSize(); i++) {
+                    ResultSet.Record record = inputRs.rowValues(i);
+                    String file = getStringValue(record, "file");
+                    String job = getStringValue(record, "job");
+                    if (job != null && file != null) {
+                        jobInputFiles.computeIfAbsent(job, k -> new ArrayList<>()).add(file);
+                    }
+                }
+            }
+        } catch (IOErrorException e) {
+            log.error("查询作业文件关系IO异常: {}", e.getMessage());
+        }
+    }
+
+    private Map<String, FileInfo> batchFetchFileInfo(Session session, Set<String> fileVids) {
+        Map<String, FileInfo> result = new HashMap<>();
+        if (fileVids == null || fileVids.isEmpty()) {
+            return result;
+        }
+        try {
+            List<String> vidList = new ArrayList<>(fileVids);
+            int batchSize = 200;
+            for (int b = 0; b < vidList.size(); b += batchSize) {
+                int end = Math.min(b + batchSize, vidList.size());
+                List<String> batch = vidList.subList(b, end);
+                String vertexList = batch.stream()
+                        .map(v -> "\"" + v + "\"")
+                        .collect(Collectors.joining(", "));
+                String fetchQuery = String.format(
+                        "FETCH PROP ON file %s YIELD file.file_name, file.file_type, file.file_category, file.description, file.project_name",
+                        vertexList);
+                ResultSet fetchRs = session.execute(fetchQuery);
+                if (fetchRs.isSucceeded()) {
+                    for (int i = 0; i < fetchRs.rowsSize(); i++) {
+                        ResultSet.Record record = fetchRs.rowValues(i);
+                        String fileName = getStringValue(record, "file.file_name");
+                        if (fileName != null && !fileName.isEmpty() && !fileName.equals("NULL")) {
+                            result.put(fileName, FileInfo.builder()
+                                    .fileName(fileName)
+                                    .fileType(getStringValue(record, "file.file_type"))
+                                    .fileCategory(getStringValue(record, "file.file_category"))
+                                    .description(getStringValue(record, "file.description"))
+                                    .projectName(getStringValue(record, "file.project_name"))
+                                    .build());
+                        }
+                    }
+                }
+            }
+        } catch (IOErrorException e) {
+            log.error("批量获取文件信息IO异常: {}", e.getMessage());
+        }
+        return result;
+    }
+
+    private JobInfo getJobInfoFromCache(Map<String, GraphNode> nodeMap, String jobName) {
+        GraphNode node = nodeMap.get(jobName);
+        if (node != null && node.getProperties() != null) {
+            return node.getProperties();
+        }
+        return null;
     }
 
     private List<GraphEdge> batchQueryGraphEdges(Session session, Set<String> jobNames) {
@@ -709,37 +858,6 @@ public class NebulaService {
                     .build();
             nodeMap.put(job.getJobName(), node);
         }
-    }
-
-    private List<GraphEdge> queryFileNodesAndEdges(Session session, Set<String> jobNames,
-                                                    Map<String, GraphNode> nodeMap,
-                                                    Map<String, FileInfo> fileNodeMap) {
-        return new ArrayList<>();
-    }
-
-    private void addFileNodeIfNotExists(Session session, Map<String, GraphNode> nodeMap,
-                                         Map<String, FileInfo> fileNodeMap, String fileId) {
-    }
-
-    private FileInfo fetchFileInfo(Session session, String fileId) {
-        try {
-            String query = String.format(
-                    "FETCH PROP ON file \"%s\" YIELD file.file_name, file.file_type, file.file_category, file.description",
-                    fileId);
-            ResultSet rs = session.execute(query);
-            if (rs.isSucceeded() && rs.rowsSize() > 0) {
-                ResultSet.Record record = rs.rowValues(0);
-                return FileInfo.builder()
-                        .fileName(getStringValue(record, "file.file_name"))
-                        .fileType(getStringValue(record, "file.file_type"))
-                        .fileCategory(getStringValue(record, "file.file_category"))
-                        .description(getStringValue(record, "file.description"))
-                        .build();
-            }
-        } catch (Exception e) {
-            log.error("获取文件属性异常: fileId={}, error={}", fileId, e.getMessage());
-        }
-        return null;
     }
 
     public JobSearchResponse searchJobs(JobSearchRequest request) {
