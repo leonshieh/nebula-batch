@@ -532,8 +532,12 @@ public class NebulaService {
                             .build());
                 }
 
-                // 4. 添加作业-文件的边关系
-                // OUTPUT_FILE: job -> file
+                // 4. 添加作业-文件的边关系，并处理跨系统文件传递
+                // 跨系统传递模型：源系统作业 -> 输出文件(源系统) -> FILE_TRANSFER -> 输入文件(目标系统) -> 目标系统作业
+                // 同系统内部：作业 -> OUTPUT_FILE -> 文件 -> INPUT_FILE -> 作业
+                Set<String> createdTargetFileNodes = new HashSet<>();
+
+                // 4.1 OUTPUT_FILE: job -> file（输出文件属于作业所在系统）
                 for (Map.Entry<String, List<String>> entry : jobOutputFiles.entrySet()) {
                     String job = entry.getKey();
                     for (String fileVid : entry.getValue()) {
@@ -544,19 +548,67 @@ public class NebulaService {
                                 .build());
                     }
                 }
-                // INPUT_FILE: file -> job
+
+                // 4.2 INPUT_FILE: 处理跨系统文件传递
                 for (Map.Entry<String, List<String>> entry : jobInputFiles.entrySet()) {
-                    String job = entry.getKey();
+                    String inputJob = entry.getKey();
+                    String inputJobProject = null;
+                    JobInfo inputJobInfo = getJobInfoFromCache(nodeMap, inputJob);
+                    if (inputJobInfo != null) {
+                        inputJobProject = inputJobInfo.getProjectName();
+                    }
+
                     for (String fileVid : entry.getValue()) {
-                        edges.add(GraphEdge.builder()
-                                .source(fileVid)
-                                .target(job)
-                                .type("INPUT_FILE")
-                                .build());
+                        GraphNode fileNode = nodeMap.get(fileVid);
+                        String fileProject = (fileNode != null && fileNode.getFileProperties() != null)
+                                ? fileNode.getFileProperties().getProjectName() : null;
+
+                        if (fileProject != null && !fileProject.equals(inputJobProject)) {
+                            // 跨系统传递：源文件(源系统) -> 目标文件(目标系统) -> 目标作业
+                            String targetFileId = "recv_" + fileVid + "_" + inputJobProject;
+
+                            // 创建目标文件节点（目标系统中的接收文件）
+                            if (!createdTargetFileNodes.contains(targetFileId)) {
+                                createdTargetFileNodes.add(targetFileId);
+                                FileInfo sourceFileInfo = fileNode.getFileProperties();
+                                nodeMap.put(targetFileId, GraphNode.builder()
+                                        .id(targetFileId)
+                                        .type("file")
+                                        .label(sourceFileInfo.getFileName() != null ? sourceFileInfo.getFileName() : fileVid)
+                                        .fileProperties(FileInfo.builder()
+                                                .fileName(sourceFileInfo.getFileName())
+                                                .fileType(sourceFileInfo.getFileType())
+                                                .fileCategory(sourceFileInfo.getFileCategory())
+                                                .description(sourceFileInfo.getDescription())
+                                                .projectName(inputJobProject)
+                                                .build())
+                                        .build());
+                            }
+
+                            // 源文件 -> 目标文件（FILE_TRANSFER）
+                            edges.add(GraphEdge.builder()
+                                    .source(fileVid)
+                                    .target(targetFileId)
+                                    .type("FILE_TRANSFER")
+                                    .build());
+                            // 目标文件 -> 目标作业（INPUT_FILE）
+                            edges.add(GraphEdge.builder()
+                                    .source(targetFileId)
+                                    .target(inputJob)
+                                    .type("INPUT_FILE")
+                                    .build());
+                        } else {
+                            // 同系统内部：文件 -> 作业（INPUT_FILE）
+                            edges.add(GraphEdge.builder()
+                                    .source(fileVid)
+                                    .target(inputJob)
+                                    .type("INPUT_FILE")
+                                    .build());
+                        }
                     }
                 }
 
-                // 4.5 将文件关联信息设置到作业节点上
+                // 4.3 将文件关联信息设置到作业节点上
                 for (Map.Entry<String, List<String>> entry : jobOutputFiles.entrySet()) {
                     GraphNode jobNode = nodeMap.get(entry.getKey());
                     if (jobNode != null) {
@@ -570,40 +622,7 @@ public class NebulaService {
                     }
                 }
 
-                // 5. 标记跨系统文件传递的边
-                // 判断依据：文件的 project_name 与输入作业的 project_name 不同
-                Set<String> crossSystemEdges = new HashSet<>();
-                for (Map.Entry<String, List<String>> entry : jobInputFiles.entrySet()) {
-                    String inputJob = entry.getKey();
-                    String inputJobProject = null;
-                    JobInfo inputJobInfo = getJobInfoFromCache(nodeMap, inputJob);
-                    if (inputJobInfo != null) {
-                        inputJobProject = inputJobInfo.getProjectName();
-                    }
-                    for (String fileVid : entry.getValue()) {
-                        // 获取文件的 project_name
-                        GraphNode fileNode = nodeMap.get(fileVid);
-                        if (fileNode != null && fileNode.getFileProperties() != null) {
-                            String fileProject = fileNode.getFileProperties().getProjectName();
-                            if (fileProject != null && !fileProject.equals(inputJobProject)) {
-                                crossSystemEdges.add(fileVid + "->" + inputJob);
-                            }
-                        }
-                    }
-                }
-                // 更新跨系统边类型
-                edges.replaceAll(e -> {
-                    if ("INPUT_FILE".equals(e.getType()) && crossSystemEdges.contains(e.getSource() + "->" + e.getTarget())) {
-                        return GraphEdge.builder()
-                                .source(e.getSource())
-                                .target(e.getTarget())
-                                .type("FILE_TRANSFER")
-                                .build();
-                    }
-                    return e;
-                });
-
-                // 6. 处理 DEPENDS_ON_JOB 边
+                // 5. 处理 DEPENDS_ON_JOB 边
                 for (GraphEdge edge : depEdges) {
                     if (edge.getSourceFile() != null && !edge.getSourceFile().isEmpty()) {
                         // 跨系统依赖：已有文件节点和边，不再添加 DEPENDS_ON_JOB 边

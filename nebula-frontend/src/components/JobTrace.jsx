@@ -428,8 +428,8 @@ function JobTrace() {
           html += `</div>`;
         } else if (edgeData.type === 'FILE_TRANSFER') {
           html = `<div class="cy-tooltip"><div class="cy-tooltip-title">跨系统文件传递</div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件</span><span>${edgeData.source}</span></div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">目标作业</span><span>${edgeData.target}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">源文件</span><span>${edgeData.source}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">目标文件</span><span>${edgeData.target}</span></div>`;
           html += `</div>`;
         } else if (edgeData.type === 'INPUT_FILE') {
           html = `<div class="cy-tooltip"><div class="cy-tooltip-title">输入文件</div>`;
