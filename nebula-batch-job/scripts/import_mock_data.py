@@ -177,33 +177,34 @@ class MockDataImporter:
         )
     
     def import_cross_dependencies(self):
-        """从cross_jobs和files.csv推导跨系统作业依赖关系
+        """从cross_engineer_jobs.csv推导跨系统作业依赖关系和文件边
         
-        cross_jobs仅包含文件信息（源文件、目标文件），不含作业名称。
-        通过files.csv中的文件-作业关联关系推导出上下游作业。
+        cross_jobs包含源文件和目标文件信息，源文件名格式为 {job_name}_output_{seq}.{ext}。
+        跨系统文件在files.csv中只属于目标系统，源系统作业的OUTPUT_FILE边需要在此处创建。
         """
         csv_files = self._find_csv_files('cross_jobs')
         if not csv_files:
             print("cross_jobs 子目录中没有 CSV 文件")
             return
         
-        # 先从files.csv构建文件名到作业的映射
+        # 从files.csv构建文件名到作业的映射（仅目标系统的input关系）
         file_csv_files = self._find_csv_files('files')
-        file_to_jobs = {}  # file_name -> list of {job_name, direction, project_name}
+        file_to_input_jobs = {}  # file_name -> list of {job_name, project_name}
         for file_path in file_csv_files:
             with open(file_path, 'r', encoding='utf-8') as f:
                 reader = csv.DictReader(f)
                 for row in reader:
                     fn = row['file_name']
-                    if fn not in file_to_jobs:
-                        file_to_jobs[fn] = []
-                    file_to_jobs[fn].append({
-                        'job_name': row['job_name'],
-                        'direction': row['direction'],
-                        'project_name': row['project_name']
-                    })
+                    if row['direction'] == 'input':
+                        if fn not in file_to_input_jobs:
+                            file_to_input_jobs[fn] = []
+                        file_to_input_jobs[fn].append({
+                            'job_name': row['job_name'],
+                            'project_name': row['project_name']
+                        })
         
         all_dependencies = []
+        
         for file_path in csv_files:
             print(f"\n处理文件: {file_path}")
             with open(file_path, 'r', encoding='utf-8') as f:
@@ -211,22 +212,21 @@ class MockDataImporter:
                 for row in reader:
                     source_file = row.get('源文件名称', '')
                     received_file = row.get('目标文件名称', '')
+                    upstream_engineer = row.get('上游工程', '')
+                    downstream_engineer = row.get('下游工程', '')
                     
-                    # 从files.csv查找源文件对应的output作业
-                    source_jobs = file_to_jobs.get(source_file, [])
-                    upstream_job = None
-                    for fj in source_jobs:
-                        if fj['direction'] == 'output':
-                            upstream_job = fj['job_name']
-                            break
+                    # 从源文件名推导源作业名称：格式为 {job_name}_output_{seq}.{ext}
+                    upstream_job = self._extract_job_name_from_file(source_file)
                     
                     # 从files.csv查找目标文件对应的input作业
-                    received_jobs = file_to_jobs.get(received_file, [])
+                    received_jobs = file_to_input_jobs.get(received_file, [])
                     downstream_job = None
                     for fj in received_jobs:
-                        if fj['direction'] == 'input':
+                        if fj['project_name'] == downstream_engineer:
                             downstream_job = fj['job_name']
                             break
+                    if not downstream_job and received_jobs:
+                        downstream_job = received_jobs[0]['job_name']
                     
                     if upstream_job and downstream_job:
                         all_dependencies.append({
@@ -236,21 +236,32 @@ class MockDataImporter:
                             'upstream_file_name': source_file,
                             'received_file_name': received_file
                         })
+                        
+                        # 源文件的OUTPUT_FILE边由import_files_and_edges处理（源文件已在files.csv中）
                     else:
                         print(f"  跳过: 源文件={source_file}(作业={upstream_job}), 目标文件={received_file}(作业={downstream_job})")
         
-        if not all_dependencies:
-            print("没有工程间依赖关系")
-            return
+        # 导入跨系统DEPENDS_ON_JOB边
+        if all_dependencies:
+            def build_query(item):
+                return EDGE_INSERT_TEMPLATES['DEPENDS_ON_JOB'].format(**item)
+            
+            self._execute_import(
+                all_dependencies, build_query,
+                "成功导入 {}/{} 个跨工程依赖关系",
+                "导入跨工程依赖关系失败"
+            )
+    
+    def _extract_job_name_from_file(self, file_name):
+        """从跨系统输出文件名推导源作业名称
         
-        def build_query(item):
-            return EDGE_INSERT_TEMPLATES['DEPENDS_ON_JOB'].format(**item)
-        
-        self._execute_import(
-            all_dependencies, build_query,
-            "成功导入 {}/{} 个跨工程依赖关系",
-            "导入跨工程依赖关系失败"
-        )
+        文件名格式: {job_name}_output_{seq}.{ext}
+        例如: job_B_exp_PRF_CONF_565_output_1195.dat -> job_B_exp_PRF_CONF_565
+        """
+        if '_output_' in file_name:
+            idx = file_name.rfind('_output_')
+            return file_name[:idx]
+        return None
     
     def import_files_and_edges(self):
         csv_files = self._find_csv_files('files')

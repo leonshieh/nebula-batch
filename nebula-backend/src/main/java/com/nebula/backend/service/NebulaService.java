@@ -549,7 +549,35 @@ public class NebulaService {
                     }
                 }
 
-                // 4.2 INPUT_FILE: 处理跨系统文件传递
+                // 4.2 处理跨系统文件传递：从DEPENDS_ON_JOB边的src_file/rcv_file属性构建
+                // 先收集所有跨系统DEPENDS_ON_JOB边的文件信息
+                Map<String, String> rcvFileToTargetJob = new HashMap<>();  // rcv_file -> targetJob
+                Map<String, String> rcvFileToTargetProject = new HashMap<>(); // rcv_file -> targetJobProject
+                // 同时收集 sourceJob -> (srcFile, rcvFile, targetJob) 的映射，用于兜底
+                Map<String, List<CrossSystemDep>> crossSystemDeps = new HashMap<>(); // targetJob -> list of cross deps
+
+                for (GraphEdge edge : depEdges) {
+                    if (edge.getSourceFile() != null && !edge.getSourceFile().isEmpty()
+                            && edge.getReceivedFile() != null && !edge.getReceivedFile().isEmpty()) {
+                        String rcvFile = edge.getReceivedFile();
+                        String targetJob = edge.getTarget();
+
+                        rcvFileToTargetJob.put(rcvFile, targetJob);
+
+                        JobInfo targetJobInfo = getJobInfoFromCache(nodeMap, targetJob);
+                        if (targetJobInfo != null) {
+                            rcvFileToTargetProject.put(rcvFile, targetJobInfo.getProjectName());
+                        }
+
+                        crossSystemDeps.computeIfAbsent(targetJob, k -> new ArrayList<>())
+                                .add(new CrossSystemDep(edge.getSource(), edge.getSourceFile(), rcvFile));
+                    }
+                }
+
+                // 记录已成功创建FILE_TRANSFER链路的跨系统依赖，用于兜底判断
+                Set<String> createdFileTransferDeps = new HashSet<>(); // "sourceJob|targetJob"
+
+                // 处理INPUT_FILE：区分跨系统和同系统
                 for (Map.Entry<String, List<String>> entry : jobInputFiles.entrySet()) {
                     String inputJob = entry.getKey();
                     String inputJobProject = null;
@@ -559,44 +587,134 @@ public class NebulaService {
                     }
 
                     for (String fileVid : entry.getValue()) {
-                        GraphNode fileNode = nodeMap.get(fileVid);
-                        String fileProject = (fileNode != null && fileNode.getFileProperties() != null)
-                                ? fileNode.getFileProperties().getProjectName() : null;
+                        // 判断是否为跨系统传递：文件名匹配到某个rcv_file
+                        // 1. 先精确匹配
+                        String targetJob = rcvFileToTargetJob.get(fileVid);
 
-                        if (fileProject != null && !fileProject.equals(inputJobProject)) {
-                            // 跨系统传递：源文件(源系统) -> 目标文件(目标系统) -> 目标作业
-                            String targetFileId = "recv_" + fileVid + "_" + inputJobProject;
+                        // 2. 精确匹配失败时，尝试模糊匹配（包含关系）
+                        if (targetJob == null) {
+                            for (Map.Entry<String, String> rcvEntry : rcvFileToTargetJob.entrySet()) {
+                                String rcvFile = rcvEntry.getKey();
+                                if (fileVid.contains(rcvFile) || rcvFile.contains(fileVid)) {
+                                    targetJob = rcvEntry.getValue();
+                                    break;
+                                }
+                            }
+                        }
 
-                            // 创建目标文件节点（目标系统中的接收文件）
-                            if (!createdTargetFileNodes.contains(targetFileId)) {
-                                createdTargetFileNodes.add(targetFileId);
-                                FileInfo sourceFileInfo = fileNode.getFileProperties();
-                                nodeMap.put(targetFileId, GraphNode.builder()
-                                        .id(targetFileId)
-                                        .type("file")
-                                        .label(sourceFileInfo.getFileName() != null ? sourceFileInfo.getFileName() : fileVid)
-                                        .fileProperties(FileInfo.builder()
-                                                .fileName(sourceFileInfo.getFileName())
-                                                .fileType(sourceFileInfo.getFileType())
-                                                .fileCategory(sourceFileInfo.getFileCategory())
-                                                .description(sourceFileInfo.getDescription())
-                                                .projectName(inputJobProject)
-                                                .build())
-                                        .build());
+                        // 3. 仍然匹配失败时，检查该作业是否有跨系统依赖，按作业级别匹配
+                        if (targetJob == null) {
+                            List<CrossSystemDep> deps = crossSystemDeps.get(inputJob);
+                            if (deps != null && !deps.isEmpty()) {
+                                // 该作业有跨系统依赖，尝试用文件名部分匹配
+                                for (CrossSystemDep dep : deps) {
+                                    if (fileVid.contains(dep.rcvFile) || dep.rcvFile.contains(fileVid)) {
+                                        targetJob = inputJob;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (targetJob != null && targetJob.equals(inputJob)) {
+                            // 跨系统传递：找到对应的src_file
+                            // 遍历depEdges找到rcv_file对应的src_file（支持模糊匹配）
+                            String srcFile = null;
+                            String sourceJob = null;
+                            for (GraphEdge edge : depEdges) {
+                                if (inputJob.equals(edge.getTarget())
+                                        && edge.getSourceFile() != null && !edge.getSourceFile().isEmpty()
+                                        && edge.getReceivedFile() != null && !edge.getReceivedFile().isEmpty()) {
+                                    String rcvFile = edge.getReceivedFile();
+                                    if (fileVid.equals(rcvFile) || fileVid.contains(rcvFile) || rcvFile.contains(fileVid)) {
+                                        srcFile = edge.getSourceFile();
+                                        sourceJob = edge.getSource();
+                                        break;
+                                    }
+                                }
                             }
 
-                            // 源文件 -> 目标文件（FILE_TRANSFER）
-                            edges.add(GraphEdge.builder()
-                                    .source(fileVid)
-                                    .target(targetFileId)
-                                    .type("FILE_TRANSFER")
-                                    .build());
-                            // 目标文件 -> 目标作业（INPUT_FILE）
-                            edges.add(GraphEdge.builder()
-                                    .source(targetFileId)
-                                    .target(inputJob)
-                                    .type("INPUT_FILE")
-                                    .build());
+                            if (srcFile != null) {
+                                // 查找源文件的实际VID：DEPENDS_ON_JOB.upstream_file_name可能与图中文件VID不一致
+                                // 优先从源作业的OUTPUT_FILE边中查找匹配的文件VID
+                                String sourceFileVid = srcFile;
+                                if (sourceJob != null) {
+                                    List<String> outputFiles = jobOutputFiles.get(sourceJob);
+                                    if (outputFiles != null) {
+                                        for (String outFileVid : outputFiles) {
+                                            if (outFileVid.equals(srcFile) || outFileVid.contains(srcFile) || srcFile.contains(outFileVid)) {
+                                                sourceFileVid = outFileVid;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 确保源文件节点在nodeMap中
+                                if (!nodeMap.containsKey(sourceFileVid)) {
+                                    FileInfo sourceFileInfo = batchFetchFileInfo(session, Set.of(sourceFileVid)).get(sourceFileVid);
+                                    if (sourceFileInfo == null) {
+                                        sourceFileInfo = FileInfo.builder().fileName(srcFile).build();
+                                    }
+                                    nodeMap.put(sourceFileVid, GraphNode.builder()
+                                            .id(sourceFileVid)
+                                            .type("file")
+                                            .label(sourceFileInfo.getFileName() != null ? sourceFileInfo.getFileName() : sourceFileVid)
+                                            .fileProperties(sourceFileInfo)
+                                            .build());
+                                }
+
+                                // 创建目标文件节点（目标系统中的接收文件）
+                                // 使用recv_前缀区分跨系统接收文件，避免与原始文件节点冲突
+                                String targetFileId = "recv_" + fileVid + "_" + inputJobProject;
+                                if (!createdTargetFileNodes.contains(targetFileId)) {
+                                    createdTargetFileNodes.add(targetFileId);
+                                    GraphNode targetFileNode = nodeMap.get(fileVid);
+                                    FileInfo targetFileInfo = (targetFileNode != null && targetFileNode.getFileProperties() != null)
+                                            ? targetFileNode.getFileProperties() : FileInfo.builder().fileName(fileVid).build();
+                                    nodeMap.put(targetFileId, GraphNode.builder()
+                                            .id(targetFileId)
+                                            .type("file")
+                                            .label(targetFileInfo.getFileName() != null ? targetFileInfo.getFileName() : fileVid)
+                                            .fileProperties(FileInfo.builder()
+                                                    .fileName(targetFileInfo.getFileName())
+                                                    .fileType(targetFileInfo.getFileType())
+                                                    .fileCategory(targetFileInfo.getFileCategory())
+                                                    .description(targetFileInfo.getDescription())
+                                                    .projectName(inputJobProject)
+                                                    .build())
+                                            .build());
+                                    // 移除原始文件节点，避免产生孤立节点（该文件已被recv_节点替代）
+                                    nodeMap.remove(fileVid);
+                                    // 同时移除原始文件的OUTPUT_FILE边（如果之前已添加）
+                                    edges.removeIf(e -> "OUTPUT_FILE".equals(e.getType()) && fileVid.equals(e.getTarget()));
+                                }
+
+                                // 源文件 -> 目标文件（FILE_TRANSFER）
+                                edges.add(GraphEdge.builder()
+                                        .source(sourceFileVid)
+                                        .target(targetFileId)
+                                        .type("FILE_TRANSFER")
+                                        .build());
+                                // 目标文件 -> 目标作业（INPUT_FILE）
+                                edges.add(GraphEdge.builder()
+                                        .source(targetFileId)
+                                        .target(inputJob)
+                                        .type("INPUT_FILE")
+                                        .build());
+
+                                // 记录成功创建的跨系统依赖
+                                if (sourceJob != null) {
+                                    createdFileTransferDeps.add(sourceJob + "|" + inputJob);
+                                }
+                            } else {
+                                // 找不到src_file，按同系统处理
+                                edges.add(GraphEdge.builder()
+                                        .source(fileVid)
+                                        .target(inputJob)
+                                        .type("INPUT_FILE")
+                                        .build());
+                            }
                         } else {
                             // 同系统内部：文件 -> 作业（INPUT_FILE）
                             edges.add(GraphEdge.builder()
@@ -625,7 +743,14 @@ public class NebulaService {
                 // 5. 处理 DEPENDS_ON_JOB 边
                 for (GraphEdge edge : depEdges) {
                     if (edge.getSourceFile() != null && !edge.getSourceFile().isEmpty()) {
-                        // 跨系统依赖：已有文件节点和边，不再添加 DEPENDS_ON_JOB 边
+                        // 跨系统依赖：检查是否已成功创建FILE_TRANSFER链路
+                        String depKey = edge.getSource() + "|" + edge.getTarget();
+                        if (createdFileTransferDeps.contains(depKey)) {
+                            // 已有文件节点和边，不再添加 DEPENDS_ON_JOB 边
+                        } else {
+                            // FILE_TRANSFER链路未成功创建，保留DEPENDS_ON_JOB边作为兜底
+                            edges.add(edge);
+                        }
                     } else {
                         // 内部依赖：保留 DEPENDS_ON_JOB 边
                         edges.add(edge);
@@ -1226,5 +1351,20 @@ public class NebulaService {
                 .pageSize(request.getPageSize())
                 .totalPages(0)
                 .build();
+    }
+
+    /**
+     * 跨系统依赖信息，用于记录 DEPENDS_ON_JOB 边中的跨系统文件传递关系
+     */
+    private static class CrossSystemDep {
+        final String sourceJob;
+        final String srcFile;
+        final String rcvFile;
+
+        CrossSystemDep(String sourceJob, String srcFile, String rcvFile) {
+            this.sourceJob = sourceJob;
+            this.srcFile = srcFile;
+            this.rcvFile = rcvFile;
+        }
     }
 }

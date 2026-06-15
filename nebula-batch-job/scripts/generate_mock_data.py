@@ -112,14 +112,17 @@ def generate_cross_engineering_jobs(engineers, all_jobs_by_engineer, count):
         file_ext = random.choice(['csv', 'txt', 'dat', 'xml'])
         file_seq = random.randint(1000, 9999)
         source_file = f"{upstream_job}_output_{file_seq}.{file_ext}"
-        received_file = source_file
+        # 目标文件名：源系统输出文件被目标系统接收后，文件名可能不同
+        # 模拟场景：源文件下发后，目标系统以不同序号接收
+        recv_seq = random.randint(1000, 9999)
+        received_file = f"{downstream_job}_input_{recv_seq}.{file_ext}"
         
         # cross_jobs仅保留文件信息，不含作业名称
         cross_jobs.append([step_index, upstream_engineer, downstream_engineer, source_file, received_file])
         
-        # 源文件：上游作业的输出文件
+        # 源文件属于源系统，作为源作业的输出文件
         cross_files.append([source_file, upstream_engineer, 'output', upstream_job, '数据文件', '跨系统下发数据文件'])
-        # 目标文件：下游作业的输入文件
+        # 目标文件属于目标系统，作为目标作业的输入文件
         cross_files.append([received_file, downstream_engineer, 'input', downstream_job, '数据文件', '跨系统接收数据文件'])
         
         step_index += 1
