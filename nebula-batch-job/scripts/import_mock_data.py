@@ -181,10 +181,10 @@ class MockDataImporter:
         
         前提：import_files_and_edges() 已先执行，源文件和目标文件的节点和边均已就绪。
         
-        从DB查询已有的INPUT_FILE关系和输出文件节点，以此为基准验证cross_jobs中的每条记录：
-        - 源文件必须在DB中存在（由import_files_and_edges导入）
-        - 目标文件必须在DB中存在，且能查到对应的下游作业和所属工程
-        - 源文件名按 {job_name}_output_{seq}.{ext} 格式推导上游作业
+        从DB查询已有的OUTPUT_FILE和INPUT_FILE边，建立双向映射（file->job），
+        以此为基准验证cross_jobs中的每条记录：
+        - 源文件必须通过OUTPUT_FILE边关联到上游作业
+        - 目标文件必须通过INPUT_FILE边关联到下游作业
         
         源文件的OUTPUT_FILE边和目标文件的INPUT_FILE边均由import_files_and_edges()创建，
         此处仅负责建立跨系统作业间的DEPENDS_ON_JOB(EXTERNAL)边，关联上游作业和下游作业。
@@ -194,10 +194,9 @@ class MockDataImporter:
             print("cross_jobs 子目录中没有 CSV 文件")
             return
         
-        # 从DB查询已有的INPUT_FILE关系（file -> job -> project）
-        file_to_input_jobs = {}  # file_name -> list of {job_name, project_name}
-        # 同时收集所有被OUTPUT_FILE引用的文件，用于验证源文件是否存在
-        all_output_files = set()
+        # 从DB查询已有的边关系，建立双向映射
+        file_to_input_jobs = {}   # file_name -> list of {job_name, project_name}
+        file_to_output_job = {}   # file_name -> list of job_name
         
         session_context = self.connection.get_session()
         if not session_context:
@@ -223,20 +222,23 @@ class MockDataImporter:
                     })
                 print(f"  从DB加载 INPUT_FILE 映射: {len(file_to_input_jobs)} 个文件")
                 
-                # 收集所有被OUTPUT_FILE引用的文件
+                # MATCH (j:job)-[:OUTPUT_FILE]->(f:file)  --> 反向: file -> job
                 rs = session.execute(
-                    'MATCH (:job)-[:OUTPUT_FILE]->(f:file) RETURN id(f) AS f')
+                    'MATCH (j:job)-[:OUTPUT_FILE]->(f:file) RETURN id(j) AS j, id(f) AS f')
                 for i in range(rs.row_size()):
-                    all_output_files.add(rs.row_values(i)[0].as_string())
-                print(f"  从DB加载 OUTPUT_FILE 文件: {len(all_output_files)} 个")
+                    jn = rs.row_values(i)[0].as_string()
+                    fn = rs.row_values(i)[1].as_string()
+                    if fn not in file_to_output_job:
+                        file_to_output_job[fn] = []
+                    file_to_output_job[fn].append(jn)
+                print(f"  从DB加载 OUTPUT_FILE 映射: {len(file_to_output_job)} 个文件")
         except Exception as e:
             print(f"  查询DB失败: {e}")
             return
         
         all_dependencies = []
-        skipped_source_missing = []
+        skipped_source_no_output = []
         skipped_target_missing = []
-        skipped_job_unknown = []
         
         for file_path in csv_files:
             print(f"\n处理文件: {file_path}")
@@ -247,15 +249,14 @@ class MockDataImporter:
                     received_file = row.get('目标文件名称', '')
                     downstream_engineer = row.get('下游工程', '')
                     
-                    # 从源文件名推导源作业名称：格式为 {job_name}_output_{seq}.{ext}
-                    upstream_job = self._extract_job_name_from_file(source_file)
-                    
-                    # 验证源文件在DB中存在
-                    if source_file and source_file not in all_output_files:
-                        skipped_source_missing.append(source_file)
+                    # 从DB查询源文件对应的上游作业（通过OUTPUT_FILE边）
+                    output_jobs = file_to_output_job.get(source_file, [])
+                    if not output_jobs:
+                        skipped_source_no_output.append(source_file)
                         continue
+                    upstream_job = output_jobs[0]  # 一个文件通常只有一个输出作业
                     
-                    # 从DB查询目标文件对应的input作业
+                    # 从DB查询目标文件对应的下游作业（通过INPUT_FILE边）
                     received_jobs = file_to_input_jobs.get(received_file, [])
                     downstream_job = None
                     for fj in received_jobs:
@@ -264,10 +265,6 @@ class MockDataImporter:
                             break
                     if not downstream_job and received_jobs:
                         downstream_job = received_jobs[0]['job_name']
-                    
-                    if not upstream_job:
-                        skipped_job_unknown.append(source_file)
-                        continue
                     
                     if not downstream_job:
                         skipped_target_missing.append(f"{received_file}(目标文件在DB中无INPUT_FILE边)")
@@ -281,12 +278,10 @@ class MockDataImporter:
                         'received_file_name': received_file
                     })
         
-        if skipped_source_missing:
-            print(f"  跳过(源文件不在DB): {len(skipped_source_missing)} 条")
+        if skipped_source_no_output:
+            print(f"  跳过(源文件无OUTPUT_FILE边): {len(skipped_source_no_output)} 条")
         if skipped_target_missing:
-            print(f"  跳过(目标文件无INPUT_FILE): {len(skipped_target_missing)} 条")
-        if skipped_job_unknown:
-            print(f"  跳过(无法从源文件名推导作业): {len(skipped_job_unknown)} 条")
+            print(f"  跳过(目标文件无INPUT_FILE边): {len(skipped_target_missing)} 条")
         
         # 导入跨系统DEPENDS_ON_JOB边
         if all_dependencies:
@@ -298,17 +293,6 @@ class MockDataImporter:
                 "成功导入 {}/{} 个跨工程依赖关系",
                 "导入跨工程依赖关系失败"
             )
-    
-    def _extract_job_name_from_file(self, file_name):
-        """从跨系统输出文件名推导源作业名称
-        
-        文件名格式: {job_name}_output_{seq}.{ext}
-        例如: job_B_exp_PRF_CONF_565_output_1195.dat -> job_B_exp_PRF_CONF_565
-        """
-        if '_output_' in file_name:
-            idx = file_name.rfind('_output_')
-            return file_name[:idx]
-        return None
     
     def import_files_and_edges(self):
         csv_files = self._find_csv_files('files')
