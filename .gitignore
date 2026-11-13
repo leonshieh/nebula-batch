@@ -104,3 +104,11 @@ Thumbs.db
 !nebula-batch-job/data/
 nebula-batch-job/data/*.csv
 nebula-batch-job/data/*/
+
+# 本地环境变量（含 AI Key 等密钥，禁止入库）
+.env
+.env.local
+.env.*.local
+
+# macOS
+.DS_Store

@@ -1,6 +1,0 @@
-[
-  { "key": "search", "label": "作业检索", "visible": true },
-  { "key": "fileSearch", "label": "文件检索", "visible": true },
-  { "key": "trace", "label": "链路溯源", "visible": true },
-  { "key": "topology", "label": "子系统拓扑", "visible": false }
-]

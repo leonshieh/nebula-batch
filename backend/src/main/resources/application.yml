@@ -1,0 +1,35 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: nebula-backend
+  mvc:
+    async:
+      request-timeout: 120000
+
+# 所有连接参数都可由环境变量覆盖（部署包通过 .env -> compose 注入）
+nebula:
+  host: ${NEBULA_HOST:localhost}
+  port: ${NEBULA_PORT:9669}
+  username: ${NEBULA_USER:root}
+  password: ${NEBULA_PASSWORD:nebula}
+  space: ${NEBULA_SPACE:batch_job_space}
+  connection-pool-size: 30
+
+# AI 助手（OpenAI 兼容协议：DeepSeek / 通义 compatible-mode / OpenAI / vLLM 均可）
+ai:
+  enabled: ${AI_ENABLED:true}
+  mock: ${AI_MOCK:false}
+  base-url: ${AI_BASE_URL:https://api.deepseek.com}
+  api-key: ${AI_API_KEY:}
+  model: ${AI_MODEL:deepseek-chat}
+  temperature: 0.2
+  max-tool-rounds: 4
+  timeout-seconds: 120
+  allow-ngql: ${AI_ALLOW_NGQL:false}
+
+logging:
+  level:
+    com.nebula.backend: INFO
+    com.nebula.backend.service.NebulaService: DEBUG

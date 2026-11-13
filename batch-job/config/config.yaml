@@ -1,0 +1,19 @@
+nebula:
+  # 容器内通过 compose 网络访问 graphd；本机直跑时改成 localhost
+  host: graphd
+  port: 9669
+  username: root
+  password: nebula
+  space: batch_job_space
+
+import:
+  batch_size: 1000
+  retry_times: 3
+  timeout: 30000
+
+paths:
+  jobs: data/jobs.csv
+  projects: data/projects.csv
+  files: data/files.csv
+  job_dependencies: data/job_dependencies.csv
+  file_dependencies: data/file_dependencies.csv

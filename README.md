@@ -1,15 +1,28 @@
 # Nebula 批量作业管理系统
 
+> **分支说明（`feat/sidebar-ui-and-deploy-stack`）**
+>
+> 本分支在原有代码基础上做了三件事：
+>
+> 1. **目录调整**：`nebula-backend / nebula-frontend / nebula-batch-job` → `backend / frontend / batch-job`；
+> 2. **补齐部署栈**：`docker-compose.yml` 现在包含 NebulaGraph（metad/storaged/graphd）+ 后端 + 前端 + 一次性数据导入 `importer`，两条命令起全栈；
+> 3. **功能与界面**：新增 AI 助手、异常统计页签，导航改为左侧栏，且切换页签时保留输入与查询结果。
+>
+> 一键部署请看 **[README-部署.md](README-部署.md)**；本机（macOS / Apple Silicon）实测记录与踩坑见 **[DEPLOY-NOTES-macos-arm64.md](DEPLOY-NOTES-macos-arm64.md)**。
+
 本系统是一个基于 NebulaGraph 的批量作业链路关系管理系统，包含 Spring Boot 后端和 React 前端。
 
 ## 项目结构
 
 ```
 nebula_graph_manager/
-├── nebula-batch-job/    # 原始 Python 项目（FastAPI）
-├── nebula-backend/       # Spring Boot 后端项目
-├── nebula-frontend/      # React 前端项目
-└── README.md             # 本文档
+├── docker-compose.yml    # 图库三件套 + 后端 + 前端 + importer
+├── .env.example          # 端口 / 密码 / 镜像源 / AI Key 等参数
+├── batch-job/            # 建空间、建 Schema、导 CSV 数据（Python）
+├── backend/              # Spring Boot 后端
+├── frontend/             # React 前端（Vite + cytoscape + mermaid）
+├── docs/screenshots/     # 界面截图
+└── README-部署.md        # 一键部署与排障
 ```
 
 ## 功能特性
