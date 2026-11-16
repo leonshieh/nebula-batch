@@ -1,14 +1,28 @@
+#!/usr/bin/env bash
+# Stop the stack. Use --purge to also delete graph data volumes.
+set -euo pipefail
 
-#!/bin/bash
+cd "$(dirname "$0")"
 
-echo "==========================================="
-echo "  Nebula 批量作业调度系统 - 停止服务"
-echo "==========================================="
-echo ""
+PURGE=0
+for arg in "$@"; do
+  case "$arg" in
+    --purge) PURGE=1 ;;
+    *) echo "unknown arg: $arg"; exit 2 ;;
+  esac
+done
 
-echo "正在停止服务..."
-docker compose down
+if docker compose version >/dev/null 2>&1; then
+  COMPOSE="docker compose"
+else
+  COMPOSE="docker-compose"
+fi
 
-echo ""
-echo "✓ 服务已停止"
-echo ""
+if [ "$PURGE" = "1" ]; then
+  echo "[stop] removing containers and volumes (graph data will be lost)..."
+  $COMPOSE down -v --remove-orphans
+else
+  echo "[stop] stopping containers (data kept)..."
+  $COMPOSE down --remove-orphans
+fi
+echo "[ok] stopped"

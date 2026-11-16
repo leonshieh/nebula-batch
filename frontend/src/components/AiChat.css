@@ -1,0 +1,423 @@
+.ai-chat {
+  display: flex;
+  flex-direction: column;
+  /* 内容区上下内边距 24 + 32，聊天面板铺满剩余高度 */
+  height: calc(100vh - 56px);
+  min-height: 480px;
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+  padding: 18px 20px;
+  gap: 12px;
+}
+
+.ai-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  border-bottom: 1px solid #eef2f7;
+  padding-bottom: 12px;
+}
+
+.ai-header h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  color: #1e293b;
+}
+
+.ai-sub {
+  margin: 0;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.ai-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.ai-badge {
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.ai-badge.ok {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.ai-badge.warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.ai-clear {
+  font-size: 12px;
+  padding: 4px 10px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #475569;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.ai-clear:hover {
+  background: #f8fafc;
+}
+
+.ai-notice {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  line-height: 1.7;
+}
+
+.ai-notice code {
+  background: rgba(0, 0, 0, 0.06);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.ai-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ai-empty {
+  color: #64748b;
+  font-size: 13px;
+}
+
+.ai-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ai-suggestions button {
+  font-size: 12px;
+  padding: 6px 10px;
+  border: 1px solid #dbeafe;
+  background: #f0f7ff;
+  color: #1d4ed8;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ai-suggestions button:hover:not(:disabled) {
+  background: #e0efff;
+}
+
+.ai-suggestions button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ai-msg {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.ai-msg.user {
+  flex-direction: row-reverse;
+}
+
+.ai-role {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #e2e8f0;
+  color: #475569;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ai-msg.user .ai-role {
+  background: #3b82f6;
+  color: #fff;
+}
+
+.ai-bubble {
+  max-width: 76%;
+  background: #f8fafc;
+  border: 1px solid #eef2f7;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: #1e293b;
+  line-height: 1.75;
+}
+
+.ai-msg.user .ai-bubble {
+  background: #eff6ff;
+  border-color: #dbeafe;
+}
+
+.ai-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-thinking {
+  color: #64748b;
+  font-style: italic;
+}
+
+.ai-tools {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.ai-tools summary {
+  cursor: pointer;
+  color: #2563eb;
+}
+
+.ai-tools ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.ai-tools li {
+  margin-bottom: 4px;
+  word-break: break-all;
+}
+
+.ai-tools code {
+  background: #eef2f7;
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: #0f172a;
+}
+
+.ai-tool-args {
+  margin-left: 6px;
+  color: #94a3b8;
+}
+
+.ai-error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+
+.ai-input {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  border-top: 1px solid #eef2f7;
+  padding-top: 12px;
+}
+
+.ai-input textarea {
+  flex: 1;
+  resize: none;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  line-height: 1.6;
+  outline: none;
+}
+
+.ai-input textarea:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
+}
+
+.ai-input button {
+  padding: 9px 18px;
+  background: #3b82f6;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ai-input button:disabled {
+  background: #93c5fd;
+  cursor: not-allowed;
+}
+
+/* ---------------- Markdown 渲染 ---------------- */
+.md {
+  font-size: 13px;
+  line-height: 1.78;
+  color: #1e293b;
+  word-break: break-word;
+}
+
+.md h1,
+.md h2,
+.md h3 {
+  margin: 14px 0 8px;
+  font-size: 14px;
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.md h2 {
+  padding-bottom: 4px;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.md h1:first-child,
+.md h2:first-child,
+.md h3:first-child {
+  margin-top: 2px;
+}
+
+.md p {
+  margin: 6px 0;
+}
+
+.md ul,
+.md ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.md li {
+  margin: 3px 0;
+}
+
+.md strong {
+  color: #0f172a;
+}
+
+.md code {
+  background: #eef2f7;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.md pre {
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 8px 0;
+}
+
+.md pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+
+.md table {
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 12px;
+}
+
+.md th,
+.md td {
+  border: 1px solid #e2e8f0;
+  padding: 4px 8px;
+}
+
+.md th {
+  background: #f8fafc;
+}
+
+.md blockquote {
+  margin: 8px 0;
+  padding: 4px 10px;
+  border-left: 3px solid #c7d2fe;
+  color: #475569;
+  background: #f8fafc;
+}
+
+.md hr {
+  border: none;
+  border-top: 1px solid #eef2f7;
+  margin: 12px 0;
+}
+
+/* 带图的回答给宽一点 */
+.ai-msg.assistant .ai-bubble {
+  max-width: 88%;
+}
+
+/* ---------------- Mermaid 图 ---------------- */
+.mermaid-chart {
+  margin: 10px 0;
+  padding: 10px;
+  background: #fbfdff;
+  border: 1px solid #e6eefb;
+  border-radius: 8px;
+  overflow-x: auto;
+  text-align: center;
+}
+
+.mermaid-chart svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.mermaid-loading {
+  color: #94a3b8;
+  font-size: 12px;
+  padding: 14px;
+}
+
+.mermaid-error {
+  margin: 10px 0;
+  padding: 8px 10px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+}
+
+.mermaid-error-title {
+  color: #92400e;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.mermaid-error pre {
+  background: #fff;
+  color: #78350f;
+  font-size: 11px;
+  padding: 8px;
+  border-radius: 6px;
+  overflow-x: auto;
+  margin: 0;
+}
+
+
+@media (max-width: 860px) {
+  .ai-chat {
+    /* 窄屏时导航横置到顶部（约 54px），加上内容区上下内边距 */
+    height: calc(100vh - 104px);
+    min-height: 420px;
+  }
+}

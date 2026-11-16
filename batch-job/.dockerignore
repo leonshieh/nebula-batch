@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+offline_packages/*.whl.bak
