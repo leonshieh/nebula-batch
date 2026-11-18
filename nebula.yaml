@@ -1,0 +1,19 @@
+# ============================================================================
+# NebulaGraph 连接配置
+# ----------------------------------------------------------------------------
+# 图库为「外部已部署集群」，不再由 docker-compose 编排 metad/storaged/graphd。
+# 后端（backend）与数据初始化（importer）统一通过本文件连接图库。
+#
+# 修改本文件后：
+#   - 后端：重启 backend 容器即可生效（nebula.yaml 以只读卷挂载进容器）
+#   - importer：重新 run importer 时生效
+# ============================================================================
+
+nebula:
+  # 外部 NebulaGraph graphd 地址：填外部集群可达的 IP 或域名
+  # （容器内访问需用宿主机 IP 或可解析的域名，不能用 localhost）
+  host: 172.20.10.2
+  port: 9669
+  username: root
+  password: nebula
+  space: batch_job_space

@@ -112,3 +112,6 @@ nebula-batch-job/data/*/
 
 # macOS
 .DS_Store
+
+# docker
+.docker-cfg

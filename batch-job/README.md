@@ -11,7 +11,7 @@
 ```
 nebula-batch-job/
 ├── config/              # 配置文件
-│   └── config.yaml      # NebulaGraph 连接配置
+│   └── config.yaml      # 导入设置（连接配置见项目根 nebula.yaml）
 ├── data/                # 数据文件目录
 ├── offline_packages/    # 离线依赖包
 ├── scripts/             # 脚本文件
@@ -75,18 +75,25 @@ pip install --no-index --find-links=./offline_packages -r requirements.txt
 
 ## 配置修改
 
-编辑 `config/config.yaml` 文件，设置 NebulaGraph 连接信息：
+脚本通过项目根目录的 `nebula.yaml` 读取 NebulaGraph 连接信息（图库为外部已部署集群）：
 
 ```yaml
+# nebula.yaml（项目根目录）
 nebula:
-  host: localhost
+  host: 192.168.1.100   # 外部 graphd 地址
   port: 9669
   username: root
   password: nebula
   space: batch_job_space
 ```
 
+> 连接配置统一在 `nebula.yaml`，脚本自动读取，**无需设 `NEBULA_HOST` 等环境变量**。
+> 本机直跑与容器内运行都读同一个文件，修改后直接生效。
+> （环境变量 `NEBULA_HOST/PORT/USER/PASSWORD/SPACE` 仍可临时覆盖，便于调试。）
+
 ## 快速开始
+
+> 脚本自动从 `nebula.yaml` 读取连接配置，无需额外参数。
 
 ### 1. 创建图空间
 ```bash
@@ -147,8 +154,8 @@ python scripts/check_space_config.py
 
 ## 注意事项
 
-1. 确保 NebulaGraph 服务已经启动
-2. 确保网络连接正常
+1. 确保 NebulaGraph 服务已经启动（外部集群）
+2. 确保网络连接正常：连接信息在项目根目录 `nebula.yaml`，脚本自动读取；`host` 需填外部 graphd 可达的地址
 3. 数据文件编码为 UTF-8
 4. 首次运行会自动创建数据库模式
 5. 后台 API 服务请使用 `nebula-backend` 项目

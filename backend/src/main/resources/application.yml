@@ -4,17 +4,20 @@ server:
 spring:
   application:
     name: nebula-backend
+  config:
+    # 加载根目录 nebula.yaml（容器内挂载到 /app/nebula.yaml），作为 NebulaGraph 连接配置
+    import: optional:file:./nebula.yaml
   mvc:
     async:
       request-timeout: 120000
 
-# 所有连接参数都可由环境变量覆盖（部署包通过 .env -> compose 注入）
+# NebulaGraph 连接参数由根目录 nebula.yaml 提供（nebula.yaml 中的值覆盖以下缺省值）
 nebula:
-  host: ${NEBULA_HOST:localhost}
-  port: ${NEBULA_PORT:9669}
-  username: ${NEBULA_USER:root}
-  password: ${NEBULA_PASSWORD:nebula}
-  space: ${NEBULA_SPACE:batch_job_space}
+  host: localhost
+  port: 9669
+  username: root
+  password: nebula
+  space: batch_job_space
   connection-pool-size: 30
 
 # AI 助手（OpenAI 兼容协议：DeepSeek / 通义 compatible-mode / OpenAI / vLLM 均可）

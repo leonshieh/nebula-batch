@@ -28,16 +28,21 @@ pip install -r requirements.txt
 
 ### 2. 配置检查
 
-确保 `config/config.yaml` 配置正确：
+脚本通过项目根目录的 `nebula.yaml` 读取 NebulaGraph 连接信息（图库为外部已部署集群）：
 
 ```yaml
+# nebula.yaml（项目根目录）
 nebula:
-  host: 172.17.38.14
+  host: 192.168.1.100   # 外部 graphd 地址
   port: 9669
   username: root
   password: nebula
   space: batch_job_space
 ```
+
+> 连接配置统一在 `nebula.yaml`，脚本自动读取，**无需设 `NEBULA_HOST` 等环境变量**。
+> 本机直跑与容器内运行都读同一个文件，修改后直接生效。
+> （环境变量 `NEBULA_HOST/PORT/USER/PASSWORD/SPACE` 仍可临时覆盖，便于调试。）
 
 ---
 
@@ -264,7 +269,23 @@ python scripts/import_mock_data.py
 - 当前生成的作业名称通常在 20-30 字符之间，远低于限制
 - 如需支持更长的 VID，可使用 `scripts/recreate_space.py` 重新创建空间（NebulaGraph 最大支持 FIXED_STRING(255)）
 
-### Q4: 导入速度慢
+### Q4: 无法连接到 NebulaGraph
+
+**错误信息**：`无法连接到 NebulaGraph: <host>` / `请确保 NebulaGraph 服务已启动并运行在指定端口`
+
+**原因**：`nebula.yaml` 中 `host/port` 指向的外部 graphd 地址不可达，或外部集群未启动。
+
+**解决**：
+- 检查项目根目录 `nebula.yaml` 中 `host` 是否为外部 graphd 可达的地址（容器访问需用宿主机 IP 或域名，不能用 localhost）
+- 确认外部 NebulaGraph 集群已启动、端口可连通
+- 也可用环境变量 `NEBULA_HOST` / `NEBULA_PORT` / `NEBULA_USER` / `NEBULA_PASSWORD` / `NEBULA_SPACE` 临时覆盖
+- 连接正常后直接运行脚本即可，无需额外参数：
+
+```bash
+python scripts/recreate_space.py
+```
+
+### Q5: 导入速度慢
 
 **原因**: 单次导入数据量较大
 
