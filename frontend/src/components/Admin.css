@@ -1,0 +1,477 @@
+/* ============ 后台管理 ============ */
+
+.admin {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  height: 100%;
+  overflow-y: auto;
+  padding: 20px 24px 48px;
+}
+
+
+.admin-sub {
+  margin: 0;
+  max-width: 78ch;
+  font-size: 0.85rem;
+  color: var(--c-muted);
+  line-height: 1.6;
+}
+
+/* ---------------- 子页签 ---------------- */
+.admin-tabs {
+  display: flex;
+  gap: 0.35rem;
+  border-bottom: 1px solid var(--c-line);
+}
+
+.admin-tabs button {
+  padding: 0.6rem 1.1rem;
+  border: none;
+  background: transparent;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--c-muted);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.admin-tabs button:hover {
+  color: var(--c-brand);
+}
+
+.admin-tabs button.active {
+  color: var(--c-brand);
+  border-bottom-color: var(--c-brand);
+}
+
+.admin-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.admin-pane-embed {
+  padding-top: 0.25rem;
+}
+
+/* ---------------- 提示条 ---------------- */
+.admin-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #cfe0ff;
+  border-left: 3px solid var(--c-brand);
+  border-radius: 8px;
+  background: #f6f9ff;
+  font-size: 0.84rem;
+  color: var(--c-ink-2);
+  line-height: 1.6;
+}
+
+.admin-tip strong {
+  color: var(--c-ink);
+  font-size: 0.86rem;
+}
+
+.admin-tip em {
+  font-style: normal;
+  color: var(--c-brand);
+  font-weight: 600;
+}
+
+.admin-tip code,
+.admin-note code {
+  padding: 0 0.25rem;
+  border-radius: 3px;
+  background: #e8eefb;
+  font-size: 0.82rem;
+}
+
+/* ---------------- 导入卡片 ---------------- */
+.admin-card {
+  background: #fff;
+  border: 1px solid var(--c-line);
+  border-radius: 10px;
+  padding: 1.2rem 1.25rem;
+}
+
+.admin-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.admin-card-head h3 {
+  margin: 0 0 0.3rem;
+  font-size: 1.02rem;
+  color: var(--c-ink);
+}
+
+.admin-card-head p {
+  margin: 0;
+  font-size: 0.83rem;
+  color: var(--c-muted);
+  line-height: 1.55;
+}
+
+.admin-link {
+  flex: 0 0 auto;
+  font: inherit;
+  background: #fff;
+  cursor: pointer;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--c-line);
+  border-radius: 6px;
+  font-size: 0.8rem;
+  color: var(--c-ink-2);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.admin-link:hover {
+  border-color: var(--c-brand);
+  color: var(--c-brand);
+}
+
+/* 列说明 */
+.admin-cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.85rem;
+}
+
+.admin-col {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.22rem 0.5rem;
+  border: 1px dashed var(--c-line);
+  border-radius: 5px;
+  background: #fafbfd;
+  font-size: 0.78rem;
+  color: var(--c-ink-2);
+}
+
+.admin-col.req {
+  border-color: #f3c2c5;
+  background: #fff7f7;
+  color: #9b2c33;
+}
+
+.admin-col em {
+  font-style: normal;
+  font-size: 0.68rem;
+  opacity: 0.7;
+}
+
+.admin-note {
+  margin: 0.6rem 0 0;
+  font-size: 0.78rem;
+  color: var(--c-muted);
+  line-height: 1.6;
+}
+
+/* 拖拽区 */
+.admin-drop {
+  margin-top: 0.9rem;
+  padding: 1.1rem;
+  border: 1.5px dashed #cbd5e1;
+  border-radius: 9px;
+  background: #fbfcfe;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+  text-align: center;
+}
+
+.admin-drop:hover,
+.admin-drop.over {
+  border-color: var(--c-brand);
+  background: var(--c-brand-soft);
+}
+
+.admin-drop.has-file {
+  text-align: left;
+  border-style: solid;
+  border-color: #cfe0ff;
+  background: #f8fbff;
+  padding: 0.75rem 1rem;
+}
+
+.admin-file-input {
+  display: none;
+}
+
+.admin-drop-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.admin-drop-hint strong {
+  font-size: 0.9rem;
+  color: var(--c-ink);
+}
+
+.admin-drop-hint span {
+  font-size: 0.78rem;
+  color: var(--c-muted);
+}
+
+.admin-file {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.86rem;
+}
+
+.admin-file-name {
+  font-weight: 600;
+  color: var(--c-ink);
+  word-break: break-all;
+}
+
+.admin-file-size {
+  color: var(--c-muted);
+  font-size: 0.78rem;
+}
+
+.admin-file-clear {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: #b42318;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+/* 操作区 */
+.admin-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.9rem;
+  flex-wrap: wrap;
+}
+
+.admin button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.admin-hint {
+  font-size: 0.78rem;
+  color: #b45309;
+}
+
+.admin-error {
+  margin-top: 0.9rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid #f5c2c0;
+  border-radius: 7px;
+  background: #fef3f2;
+  color: #b42318;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+/* ---------------- 预览 ---------------- */
+.admin-preview {
+  margin-top: 1rem;
+  border-top: 1px solid var(--c-line);
+  padding-top: 0.9rem;
+}
+
+.admin-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.admin-stats .stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--c-line);
+  border-radius: 6px;
+  background: #fafbfd;
+  font-size: 0.78rem;
+  color: var(--c-muted);
+}
+
+.admin-stats .stat b {
+  font-size: 1rem;
+  color: var(--c-ink);
+}
+
+.admin-stats .stat.ok b {
+  color: #12805c;
+}
+
+.admin-stats .stat.warn b {
+  color: #b45309;
+}
+
+.admin-stats .stat.muted b {
+  color: var(--c-ink-2);
+}
+
+.admin-issues {
+  margin-top: 0.75rem;
+  border: 1px solid #fde3c7;
+  border-radius: 8px;
+  background: #fffbf5;
+}
+
+.admin-issues-head {
+  padding: 0.5rem 0.85rem;
+  border-bottom: 1px solid #fde3c7;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #b45309;
+}
+
+.admin-issues ul {
+  margin: 0;
+  padding: 0.5rem 0.85rem 0.6rem 1.6rem;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.admin-issues li {
+  font-size: 0.79rem;
+  color: var(--c-ink-2);
+  line-height: 1.7;
+}
+
+.issue-line {
+  display: inline-block;
+  margin-right: 0.45rem;
+  padding: 0 0.35rem;
+  border-radius: 3px;
+  background: #fde3c7;
+  color: #92400e;
+  font-size: 0.72rem;
+}
+
+.admin-table-wrap {
+  margin-top: 0.8rem;
+  border: 1px solid var(--c-line);
+  border-radius: 8px;
+  overflow: auto;
+  max-height: 380px;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.admin-table th,
+.admin-table td {
+  padding: 0.45rem 0.7rem;
+  text-align: left;
+  border-bottom: 1px solid #eef2f7;
+  white-space: nowrap;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-table thead th {
+  position: sticky;
+  top: 0;
+  background: #f7f9fc;
+  font-weight: 600;
+  color: var(--c-ink-2);
+  border-bottom: 1px solid var(--c-line);
+}
+
+.admin-table tbody tr:hover {
+  background: #fafcff;
+}
+
+.admin-table .idx {
+  width: 42px;
+  color: var(--c-muted);
+  text-align: right;
+}
+
+.admin-table .dim {
+  color: #cbd5e1;
+}
+
+.admin-more {
+  margin: 0;
+  padding: 0.5rem 0.8rem;
+  font-size: 0.76rem;
+  color: var(--c-muted);
+  background: #fafbfd;
+}
+
+/* ---------------- 写入结果 ---------------- */
+.admin-write {
+  margin-top: 0.85rem;
+  border: 1px solid #cfe9dd;
+  border-radius: 8px;
+  background: #f6fdfa;
+  padding: 0.7rem 0.9rem;
+}
+
+.admin-write-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #12805c;
+  margin-bottom: 0.5rem;
+}
+
+.admin-write-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.4rem 1rem;
+}
+
+.admin-write-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6rem;
+  font-size: 0.79rem;
+  color: var(--c-muted);
+  border-bottom: 1px dashed #e3f0ea;
+  padding-bottom: 0.2rem;
+}
+
+.admin-write-item b {
+  color: var(--c-ink);
+  font-weight: 600;
+  text-align: right;
+  word-break: break-all;
+}
+
+.admin-write-item.bad b {
+  color: #b42318;
+}
+
+/* 长值（如未找到的上游作业列表）独占一行 */
+.admin-write-item.long {
+  grid-column: 1 / -1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+}
+
+.admin-write-item.long b {
+  text-align: left;
+}
+
+.admin-ok {
+  margin-top: 0.8rem;
+  font-size: 0.82rem;
+  color: #12805c;
+}

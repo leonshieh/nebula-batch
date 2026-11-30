@@ -5,7 +5,7 @@
 .DESCRIPTION
     1. checks Docker + Compose
     2. creates .env from .env.example on first run
-    3. builds & starts metad / storaged / graphd / backend / frontend
+    3. builds & starts backend / frontend（NebulaGraph 为外部集群，经 nebula.yaml 连接）
     4. waits for backend health
     5. imports mock data on first run (or when -Reinit is given)
 
@@ -129,6 +129,6 @@ Write-Host ''
 Write-Host '  Frontend : http://localhost' -NoNewline
 if ($webPort -ne '80') { Write-Host ":$webPort" } else { Write-Host '' }
 Write-Host "  Backend  : http://localhost:$apiPort/api/health"
-Write-Host '  Graphd   : localhost:9669 (debug only)'
+Write-Host '  Graphd   : 外部 NebulaGraph 集群（见 nebula.yaml）'
 Write-Host ''
 Write-Host '  Tips: .\verify.ps1 to smoke-test, .\stop.ps1 to stop, .\start.ps1 -Reinit to reload data'

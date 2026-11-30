@@ -21,6 +21,10 @@ public class NebulaService {
     @Autowired
     private NebulaConfig nebulaConfig;
 
+    /** 老库可能没有 *_name_cn 属性；查询失败一次后置 false，之后一直走降级查询 */
+    private volatile boolean jobCnAvailable = true;
+    private volatile boolean fileCnAvailable = true;
+
     @Autowired
     private NebulaPool nebulaPool;
 
@@ -357,8 +361,9 @@ public class NebulaService {
             } else {
                 log.warn("批量获取邻居失败: direction={}, error={}", direction, rs.getErrorMessage());
             }
-        } catch (IOErrorException e) {
-            log.error("批量获取邻居IO异常: direction={}, error={}", direction, e.getMessage());
+        } catch (Exception e) {
+            // 邻居查询失败时降级为空邻接表，不中断链路检索
+            log.warn("批量获取邻居失败（降级为空）: direction={}, error={}", direction, e.getMessage());
         }
 
         return result;
@@ -381,11 +386,23 @@ public class NebulaService {
                     .map(name -> "\"" + name + "\"")
                     .collect(Collectors.joining(", "));
 
-            String query = String.format(
-                    "FETCH PROP ON job %s YIELD job.job_name, job.project_name, job.script_name, id(vertex) AS vid",
-                    vertexList);
+            String query = jobCnAvailable
+                    ? String.format(
+                        "FETCH PROP ON job %s YIELD job.job_name, job.job_name_cn, job.project_name, job.script_name, id(vertex) AS vid",
+                        vertexList)
+                    : String.format(
+                        "FETCH PROP ON job %s YIELD job.job_name, job.project_name, job.script_name, id(vertex) AS vid",
+                        vertexList);
 
             ResultSet rs = session.execute(query);
+            if (!rs.isSucceeded() && jobCnAvailable) {
+                jobCnAvailable = false;
+                log.info("job 标签没有 job_name_cn 属性，批量查询降级（中文名不可用）");
+                query = String.format(
+                        "FETCH PROP ON job %s YIELD job.job_name, job.project_name, job.script_name, id(vertex) AS vid",
+                        vertexList);
+                rs = session.execute(query);
+            }
             if (rs.isSucceeded()) {
                 for (int i = 0; i < rs.rowsSize(); i++) {
                     ResultSet.Record record = rs.rowValues(i);
@@ -397,6 +414,7 @@ public class NebulaService {
                     if (vid != null) {
                         cache.put(vid, JobInfo.builder()
                                 .jobName(jobNameProp)
+                                .jobNameCn(jobCnAvailable ? nullIfNull(getStringValue(record, "job.job_name_cn")) : null)
                                 .projectName(getStringValue(record, "job.project_name"))
                                 .scriptName(getStringValue(record, "job.script_name"))
                                 .build());
@@ -617,10 +635,23 @@ public class NebulaService {
 
     private JobInfo getJobInfo(Session session, String jobName) {
         try {
-            String query = String.format(
-                    "FETCH PROP ON job \"%s\" YIELD job.job_name, job.project_name, job.script_name",
-                    jobName);
+            String query = jobCnAvailable
+                    ? String.format(
+                        "FETCH PROP ON job \"%s\" YIELD job.job_name, job.job_name_cn, job.project_name, job.script_name",
+                        jobName)
+                    : String.format(
+                        "FETCH PROP ON job \"%s\" YIELD job.job_name, job.project_name, job.script_name",
+                        jobName);
             ResultSet result = session.execute(query);
+            if (!result.isSucceeded() && jobCnAvailable) {
+                // 老库还没有 job_name_cn 属性：降级一次并记住
+                jobCnAvailable = false;
+                log.info("job 标签没有 job_name_cn 属性，查询降级（中文名不可用）");
+                query = String.format(
+                        "FETCH PROP ON job \"%s\" YIELD job.job_name, job.project_name, job.script_name",
+                        jobName);
+                result = session.execute(query);
+            }
             if (result.isSucceeded() && result.rowsSize() > 0) {
                 ResultSet.Record record = result.rowValues(0);
                 String jobNameProp = getStringValue(record, "job.job_name");
@@ -629,6 +660,7 @@ public class NebulaService {
                 }
                 return JobInfo.builder()
                         .jobName(jobNameProp)
+                        .jobNameCn(jobCnAvailable ? nullIfNull(getStringValue(record, "job.job_name_cn")) : null)
                         .projectName(getStringValue(record, "job.project_name"))
                         .scriptName(getStringValue(record, "job.script_name"))
                         .build();
@@ -652,6 +684,18 @@ public class NebulaService {
         } catch (IOErrorException e) {
             throw new RuntimeException("使用空间失败: " + e.getMessage(), e);
         }
+    }
+
+    /** 图库把"空字符串属性"读成字符串 "NULL"，这里统一还原成 null，避免前端显示 NULL */
+    private String nullIfNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String v = value.trim();
+        if (v.isEmpty() || "NULL".equalsIgnoreCase(v)) {
+            return null;
+        }
+        return v;
     }
 
     private String getStringValue(ResultSet.Record record, String fieldName) {
@@ -1017,8 +1061,9 @@ public class NebulaService {
                     }
                 }
             }
-        } catch (IOErrorException e) {
-            log.error("查询作业文件关系IO异常: {}", e.getMessage());
+        } catch (Exception e) {
+            // 文件关联查询失败（如 schema 缺失、查询异常）时降级为空，不中断检索/溯源
+            log.warn("查询作业文件关系失败（降级为空）: {}", e.getMessage());
         }
     }
 
@@ -1036,10 +1081,22 @@ public class NebulaService {
                 String vertexList = batch.stream()
                         .map(v -> "\"" + v + "\"")
                         .collect(Collectors.joining(", "));
-                String fetchQuery = String.format(
-                        "FETCH PROP ON file %s YIELD file.file_name, file.file_type, file.file_category, file.description, file.project_name",
-                        vertexList);
+                String fetchQuery = fileCnAvailable
+                        ? String.format(
+                            "FETCH PROP ON file %s YIELD file.file_name, file.file_name_cn, file.file_type, file.file_category, file.description, file.project_name",
+                            vertexList)
+                        : String.format(
+                            "FETCH PROP ON file %s YIELD file.file_name, file.file_type, file.file_category, file.description, file.project_name",
+                            vertexList);
                 ResultSet fetchRs = session.execute(fetchQuery);
+                if (!fetchRs.isSucceeded() && fileCnAvailable) {
+                    fileCnAvailable = false;
+                    log.info("file 标签没有 file_name_cn 属性，查询降级（文件中文名不可用）");
+                    fetchQuery = String.format(
+                            "FETCH PROP ON file %s YIELD file.file_name, file.file_type, file.file_category, file.description, file.project_name",
+                            vertexList);
+                    fetchRs = session.execute(fetchQuery);
+                }
                 if (fetchRs.isSucceeded()) {
                     for (int i = 0; i < fetchRs.rowsSize(); i++) {
                         ResultSet.Record record = fetchRs.rowValues(i);
@@ -1047,6 +1104,7 @@ public class NebulaService {
                         if (fileName != null && !fileName.isEmpty() && !fileName.equals("NULL")) {
                             result.put(fileName, FileInfo.builder()
                                     .fileName(fileName)
+                                    .fileNameCn(fileCnAvailable ? nullIfNull(getStringValue(record, "file.file_name_cn")) : null)
                                     .fileType(getStringValue(record, "file.file_type"))
                                     .fileCategory(getStringValue(record, "file.file_category"))
                                     .description(getStringValue(record, "file.description"))
@@ -1056,8 +1114,9 @@ public class NebulaService {
                     }
                 }
             }
-        } catch (IOErrorException e) {
-            log.error("批量获取文件信息IO异常: {}", e.getMessage());
+        } catch (Exception e) {
+            // 文件属性查询失败时降级为空，不中断检索/溯源
+            log.warn("批量获取文件信息失败（降级为空）: {}", e.getMessage());
         }
         return result;
     }
@@ -1107,8 +1166,9 @@ public class NebulaService {
                     }
                 }
             }
-        } catch (IOErrorException e) {
-            log.error("批量查询图边IO异常: {}", e.getMessage());
+        } catch (Exception e) {
+            // 依赖边查询失败时降级为空，不中断检索/溯源
+            log.warn("批量查询图边失败（降级为空）: {}", e.getMessage());
         }
 
         return edges;

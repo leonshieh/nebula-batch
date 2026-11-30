@@ -533,3 +533,30 @@
 .err-modal-jump:hover {
   background: #e0e7ff;
 }
+/* 异常统计 → 后台管理导入入口 */
+.err-import-btn {
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--c-line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--c-ink-2);
+  font-size: 0.8rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.err-import-btn:hover {
+  border-color: var(--c-brand);
+  color: var(--c-brand);
+}
+
+.err-import-link {
+  margin-left: 0.5rem;
+  border: none;
+  background: transparent;
+  color: var(--c-brand);
+  font-size: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  padding: 0;
+}

@@ -2,8 +2,10 @@
 # 批量作业节点模型
 
 # 标签创建语句
+# job_name_cn：作业中文名称（可选，导入时可按「中文名称」列填写）
 TAG_CREATION_QUERY = '''CREATE TAG IF NOT EXISTS job(
     job_name string,
+    job_name_cn string,
     project_name string,
     script_name string,
     script_id string
@@ -16,9 +18,9 @@ PROJECT_NAME_INDEX_CREATION_QUERY = 'CREATE TAG INDEX IF NOT EXISTS job_project_
 
 # 节点插入语句模板
 NODE_INSERT_TEMPLATE = '''INSERT VERTEX job(
-    job_name, project_name, script_name, script_id
+    job_name, job_name_cn, project_name, script_name, script_id
 ) VALUES "{job_name}":(
-    "{job_name}", "{project_name}", "{script_name}", "{script_id}"
+    "{job_name}", "{job_name_cn}", "{project_name}", "{script_name}", "{script_id}"
 )'''
 
 # 验证查询语句

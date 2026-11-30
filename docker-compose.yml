@@ -1,84 +1,15 @@
 # ============================================================================
-# Nebula 批量作业管理系统 —— 一键部署栈
-#   图库：metad / storaged / graphd（单机版，自带持久卷）
-#   应用：backend（Spring Boot 8080） + frontend（Nginx 80）
-#   工具：importer（一次性数据初始化，profile=init）
-# 用法见 README-部署.md
+# Nebula 批量作业管理系统 —— 部署栈
+#   应用：backend（Spring Boot 容器 8080，宿主 ${API_PORT}） + frontend（Nginx 8083）
+#   工具：importer（NebulaGraph 数据初始化，profile=init）
+#         sqlite（异常统计 job_error 本地库初始化/维护，一次性执行）
+#   图库：NebulaGraph 为外部已部署集群，通过根目录 nebula.yaml 连接，
+#         不再由本 compose 编排 metad/storaged/graphd。
+#   用法见 README-部署.md
 # ============================================================================
 name: nebula-batch-job
 
-x-nebula-common: &nebula-common
-  restart: unless-stopped
-  networks:
-    - nebula-net
-  environment:
-    USER: root
-    TZ: ${TZ:-Asia/Shanghai}
-
 services:
-  # ---------------- NebulaGraph: meta ----------------
-  metad:
-    <<: *nebula-common
-    image: vesoft/nebula-metad:${NEBULA_VERSION:-v3.6.0}
-    container_name: nb-metad
-    command:
-      - --meta_server_addrs=metad:9559
-      - --local_ip=metad
-      - --ws_ip=metad
-      - --port=9559
-      - --ws_http_port=19559
-      - --data_path=/data/meta
-      - --log_dir=/logs
-      - --v=0
-      - --minloglevel=0
-    volumes:
-      - metad-data:/data/meta
-      - metad-logs:/logs
-
-  # ---------------- NebulaGraph: storage ----------------
-  storaged:
-    <<: *nebula-common
-    image: vesoft/nebula-storaged:${NEBULA_VERSION:-v3.6.0}
-    container_name: nb-storaged
-    depends_on:
-      - metad
-    command:
-      - --meta_server_addrs=metad:9559
-      - --local_ip=storaged
-      - --ws_ip=storaged
-      - --port=9779
-      - --ws_http_port=19779
-      - --data_path=/data/storage
-      - --log_dir=/logs
-      - --v=0
-      - --minloglevel=0
-    volumes:
-      - storaged-data:/data/storage
-      - storaged-logs:/logs
-
-  # ---------------- NebulaGraph: graph ----------------
-  graphd:
-    <<: *nebula-common
-    image: vesoft/nebula-graphd:${NEBULA_VERSION:-v3.6.0}
-    container_name: nb-graphd
-    depends_on:
-      - metad
-      - storaged
-    command:
-      - --meta_server_addrs=metad:9559
-      - --local_ip=graphd
-      - --ws_ip=graphd
-      - --port=9669
-      - --ws_http_port=19669
-      - --log_dir=/logs
-      - --v=0
-      - --minloglevel=0
-    volumes:
-      - graphd-logs:/logs
-    ports:
-      # 仅用于本机调试（nebula-console / Browser），应用容器之间走内网 graphd:9669
-      - "${GRAPH_PORT:-9669}:9669"
-
   # ---------------- Spring Boot 后端 ----------------
   backend:
     build:
@@ -92,19 +23,20 @@ services:
     networks:
       - nebula-net
     depends_on:
-      - graphd
+      sqlite:
+        condition: service_completed_successfully
     environment:
-      NEBULA_HOST: graphd
-      NEBULA_PORT: "9669"
-      NEBULA_USER: ${NEBULA_USER:-root}
-      NEBULA_PASSWORD: ${NEBULA_PASSWORD:-nebula}
-      NEBULA_SPACE: ${NEBULA_SPACE:-batch_job_space}
-      AI_ENABLED: ${AI_ENABLED:-true}
-      AI_MOCK: ${AI_MOCK:-false}
-      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com}
-      AI_API_KEY: ${AI_API_KEY:-}
-      AI_MODEL: ${AI_MODEL:-deepseek-chat}
       TZ: ${TZ:-Asia/Shanghai}
+      # 链路异常统计数据源：nebula | sqlite | both（默认 both）
+      JOB_ERROR_SOURCE: ${JOB_ERROR_SOURCE:-both}
+      JOB_ERROR_DB: ${JOB_ERROR_DB:-/app/data/job_error.sqlite}
+      # 后台管理 /backend 的管理员 token（空=后台关闭）
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+    volumes:
+      # NebulaGraph 连接配置（只读挂载，改后重启 backend 生效）
+      - ./nebula.yaml:/app/nebula.yaml:ro
+      # 链路异常统计：job_error sqlite（可写挂载：后台管理导入异常 CSV 时双写 sqlite）
+      - ./batch-job/data:/app/data
     ports:
       - "${API_PORT:-8080}:8080"
 
@@ -113,8 +45,6 @@ services:
     build:
       context: ./frontend
       args:
-        HTTP_PROXY: ${HTTP_PROXY:-}
-        HTTPS_PROXY: ${HTTPS_PROXY:-}
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
     image: nebula-frontend:1.0.0
     container_name: nb-frontend
@@ -124,7 +54,39 @@ services:
     depends_on:
       - backend
     ports:
-      - "${WEB_PORT:-80}:80"
+      - "8083:80"
+
+  # ---------------- SQLite 异常统计库（安装/初始化，一次性执行） ----------------
+  # sqlite 为嵌入式数据库：importer 镜像内 Python 已内置 sqlite3（无需系统单独安装），
+  # 本服务负责确认 sqlite 可用 + 建表 + 从 CSV 全量导入 job_error（幂等，可重复执行）。
+  # backend 通过 depends_on(service_completed_successfully) 等本服务完成后再启动。
+  sqlite:
+    image: nebula-importer:1.0.0
+    container_name: nb-sqlite
+    restart: "no"
+    networks:
+      - nebula-net
+    volumes:
+      # 数据目录（含 job_error.sqlite 与 error_records CSV）
+      - ./batch-job/data:/app/data
+      # 用仓库最新的初始化/导入脚本（覆盖镜像内旧版）
+      - ./batch-job/scripts:/app/scripts:ro
+    entrypoint:
+      - /bin/bash
+      - -c
+      - >
+        set -e;
+        python -c "import sqlite3; print('[sqlite] ready, version', sqlite3.sqlite_version)";
+        if [ -f data/job_error.sqlite ]; then
+          echo '[sqlite] 已存在 data/job_error.sqlite，跳过种子导入（避免覆盖后台导入的记录）';
+        else
+          python scripts/init_job_error_sqlite.py --db data/job_error.sqlite;
+          if [ -f data/error_records/error_solutions.csv ]; then
+            python scripts/import_job_error_to_sqlite.py --csv data/error_records/error_solutions.csv;
+          else
+            echo '[sqlite] no error_solutions.csv, skip import';
+          fi
+        fi
 
   # ---------------- 数据初始化（一次性执行） ----------------
   # docker compose run --rm importer
@@ -137,25 +99,12 @@ services:
     profiles: ["init"]
     networks:
       - nebula-net
-    depends_on:
-      - graphd
     environment:
-      NEBULA_HOST: graphd
-      NEBULA_PORT: "9669"
-      NEBULA_USER: ${NEBULA_USER:-root}
-      NEBULA_PASSWORD: ${NEBULA_PASSWORD:-nebula}
-      NEBULA_SPACE: ${NEBULA_SPACE:-batch_job_space}
-      STORAGE_HOST: storaged
-      STORAGE_PORT: "9779"
       TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      # NebulaGraph 连接配置（只读挂载，importer 读取后连外部集群）
+      - ./nebula.yaml:/app/nebula.yaml:ro
 
 networks:
   nebula-net:
     driver: bridge
-
-volumes:
-  metad-data:
-  storaged-data:
-  metad-logs:
-  storaged-logs:
-  graphd-logs:

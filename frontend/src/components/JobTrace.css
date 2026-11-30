@@ -600,3 +600,158 @@
   color: #d97706;
   font-size: 11px;
 }
+/* ---------------- 拓扑图：工具条 / 密度提示 ---------------- */
+.graph-header {
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 0.6rem;
+}
+
+.graph-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.graph-toolbar button {
+  padding: 0.3rem 0.65rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #fff;
+  color: #475569;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.graph-toolbar button:hover {
+  border-color: var(--c-brand, #1f6feb);
+  color: var(--c-brand, #1f6feb);
+}
+
+.graph-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 12px;
+  color: #475569;
+  cursor: pointer;
+  user-select: none;
+}
+
+.graph-hidden-note {
+  margin-left: 0.4rem;
+  font-size: 12px;
+  font-weight: 400;
+  color: #94a3b8;
+}
+
+.graph-legend {
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+
+.legend-hint {
+  margin-left: auto;
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.graph-warn {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #fde3c7;
+  border-radius: 6px;
+  background: #fffbf5;
+  color: #b45309;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ---------------- 子系统筛选 ---------------- */
+.graph-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.65rem;
+}
+
+.gf-label {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.gf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.2rem 0.55rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #fff;
+  color: #94a3b8;
+  font-size: 12px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.gf-chip:hover {
+  border-color: #93c5fd;
+}
+
+.gf-chip.on {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.gf-chip em {
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.gf-reset {
+  padding: 0 0.2rem;
+  border: none;
+  background: transparent;
+  color: var(--c-brand, #1f6feb);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.gf-cross {
+  margin-left: auto;
+}
+
+.graph-empty {
+  margin-bottom: 0.75rem;
+  padding: 2.2rem 1rem;
+  border: 1px dashed #e2e8f0;
+  border-radius: 8px;
+  background: #fbfcfe;
+  color: #94a3b8;
+  font-size: 13px;
+  text-align: center;
+}
+
+/* ---------------- 子系统配色 / 泳道 ---------------- */
+.gf-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 8px;
+}
+
+/* 作业/文件悬浮框里的中文名称与空文件提示 */
+.cy-tooltip-cn {
+  color: #0f766e !important;
+  font-weight: 600;
+}
+
+.cy-tooltip-none {
+  color: #94a3b8;
+  font-style: italic;
+  font-size: 11px;
+}

@@ -14,11 +14,13 @@ RUN if [ -n "$HTTP_PROXY" ]; then \
       npm config set https-proxy $HTTPS_PROXY; \
     fi && \
     npm config set registry "$NPM_REGISTRY" && \
-    (npm ci --no-audit --no-fund || npm install --no-audit --no-fund) && \
+    (npm ci --include=dev --no-audit --no-fund || npm install --include=dev --no-audit --no-fund) && \
     npm config delete proxy && \
     npm config delete https-proxy
 
 COPY . .
+# Guard against a stale cache layer whose node_modules is missing dev deps (vite).
+RUN test -x node_modules/.bin/vite || npm install --include=dev --no-audit --no-fund
 RUN npm run build
 
 FROM nginx:alpine

@@ -20,7 +20,7 @@ public class JobTraceResponse {
     private List<List<JobInfo>> downstreamPaths;
 
     /**
-     * 链路中所有作业的历史异常处理记录（按作业名回查 job_error 标签）。
+     * 链路中所有作业的历史异常处理记录（按作业名从统一数据源 job_error 读取：Nebula + sqlite）。
      * 只包含有记录的作业，按报错时间倒序。
      */
     private List<JobErrorRecord> errorSolutions;

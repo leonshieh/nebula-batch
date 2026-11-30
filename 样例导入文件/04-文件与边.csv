@@ -1,0 +1,7 @@
+﻿文件名,中文名称,子系统名称,文件类型,文件分类,方向,关联作业,描述
+job_A_demo_load_ORDER_9001_output_9101.csv,订单装载结果,ENGINEER_A,csv,数据文件,output,job_A_demo_load_ORDER_9001,装载作业产出的订单明细
+job_A_demo_proc_ORDER_9002_input_9102.csv,订单加工输入,ENGINEER_A,csv,数据文件,input,job_A_demo_proc_ORDER_9002,加工作业读取的订单明细
+job_A_demo_proc_ORDER_9002_output_9103.csv,订单加工结果,ENGINEER_A,csv,数据文件,output,job_A_demo_proc_ORDER_9002,加工后的订单宽表
+job_A_demo_qc_ORDER_9004_input_9104.csv,质检输入,ENGINEER_A,csv,数据文件,input,job_A_demo_qc_ORDER_9004,质检作业读取的加工结果
+ORDER_EXP_20261128.dat,订单导出文件,ENGINEER_A,dat,数据文件,output,job_A_demo_exp_ORDER_9003,导出给 B 系统的订单文件
+SETTLE_RECV_20261128.dat,结算接收文件,ENGINEER_B,dat,数据文件,input,job_B_demo_load_SETTLE_9001,B 系统接收的订单文件

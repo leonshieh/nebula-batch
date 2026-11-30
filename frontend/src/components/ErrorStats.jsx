@@ -5,7 +5,7 @@ import './ErrorStats.css';
 const TOP_N_OPTIONS = [3, 5, 10];
 const SUBSYSTEM_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#94a3b8'];
 
-function ErrorStats({ onOpenTrace }) {
+function ErrorStats({ onOpenTrace, onOpenImport }) {
   const [topN, setTopN] = useState(5);
   const [granularity, setGranularity] = useState('week');
   const [data, setData] = useState(null);
@@ -73,6 +73,11 @@ function ErrorStats({ onOpenTrace }) {
             </select>
           </label>
           {data?.generatedAt && <span className="err-stats-time">统计于 {data.generatedAt}</span>}
+          {onOpenImport && (
+            <button type="button" className="err-import-btn" onClick={onOpenImport}>
+              导入 CSV
+            </button>
+          )}
         </div>
       </div>
 
@@ -211,7 +216,14 @@ function ErrorStats({ onOpenTrace }) {
           ))}
 
           {data.subsystems.length === 0 && (
-            <div className="err-stats-tip">还没有任何异常处置记录，先导入 job_error 数据。</div>
+            <div className="err-stats-tip">
+              还没有任何异常处置记录。
+              {onOpenImport && (
+                <button type="button" className="err-import-link" onClick={onOpenImport}>
+                  去后台管理导入 CSV
+                </button>
+              )}
+            </div>
           )}
         </>
       )}

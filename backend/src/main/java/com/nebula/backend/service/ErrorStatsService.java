@@ -17,7 +17,8 @@ import java.util.stream.Collectors;
 /**
  * 按子系统维度统计：高频报错类型 Top N + 高频处置方案 Top N，附带周/月时间趋势。
  *
- * 纯内存聚合（数据来自 NebulaService.fetchAllErrorRecords），不额外访问图库。
+ * <p>纯内存聚合：数据来自 {@link JobErrorSource}（Nebula 图库 job_error 或本地 sqlite job_error），
+ * 不额外访问图库。子系统（projectName）由统计层统一回填/兜底（sqlite 数据无子系统信息，兜底为「未知子系统」）。
  * 排序规则：count 倒序，count 相同按名称/文案字典序，保证结果稳定。
  */
 @Slf4j
@@ -30,17 +31,30 @@ public class ErrorStatsService {
     private static final int MAX_MONTHS = 12;
     private static final int MAX_JOBS_PER_TYPE = 100;
 
-    private final NebulaService nebulaService;
+    private final JobErrorSource jobErrorSource;
 
     public ErrorStatsResponse build(int topN) {
         int n = Math.max(1, Math.min(topN, 50));
-        List<JobErrorRecord> all = nebulaService.fetchAllErrorRecords();
+        List<String[]> raw = jobErrorSource.getRecords();
+        List<JobErrorRecord> all = new ArrayList<>(raw.size());
+        for (String[] row : raw) {
+            // 约定：[jobName, projectName, errorTime, errorType, solution]
+            JobErrorRecord record = JobErrorRecord.builder()
+                    .jobName(row[0])
+                    .projectName(row[1])
+                    .errorTime(row[2])
+                    .errorType(row[3])
+                    .solution(row[4])
+                    .build();
+            String project = record.getProjectName() == null || record.getProjectName().isBlank()
+                    ? "未知子系统" : record.getProjectName();
+            record.setProjectName(project);
+            all.add(record);
+        }
 
         Map<String, List<JobErrorRecord>> bySubsystem = new TreeMap<>();
         for (JobErrorRecord record : all) {
-            String project = record.getProjectName() == null || record.getProjectName().isBlank()
-                    ? "未知子系统" : record.getProjectName();
-            bySubsystem.computeIfAbsent(project, k -> new ArrayList<>()).add(record);
+            bySubsystem.computeIfAbsent(record.getProjectName(), k -> new ArrayList<>()).add(record);
         }
 
         List<SubsystemErrorStat> subsystems = new ArrayList<>();

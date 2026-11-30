@@ -1,0 +1,128 @@
+# ============================================================================
+# 本地单机 NebulaGraph（metad 1 + storaged 1 + graphd 1）
+# ----------------------------------------------------------------------------
+# 项目原 compose 假设「图库是外部已部署集群」。这份 overlay 把图库也编排进来，
+# 让一台机器就能跑完整闭环。用法（在项目根目录）：
+#
+#   docker compose -f docker-compose.yml -f docker-compose.nebula.yml up -d
+#
+# 图库容器与后端/前端同处于 nebula-net 网络，因此 nebula.yaml 里 host 用服务名
+# graphd，端口 9669；宿主机也映射了 9669，方便用 nebula-console 手工查。
+#
+# 数据落在命名卷里，删容器不丢；要彻底重来：
+#   docker compose -f docker-compose.yml -f docker-compose.nebula.yml down -v
+# ============================================================================
+
+services:
+  # ---------------- 元数据服务 ----------------
+  metad0:
+    image: vesoft/nebula-metad:v3.6.0
+    container_name: nb-metad
+    restart: unless-stopped
+    networks:
+      - nebula-net
+    environment:
+      USER: root
+      TZ: Asia/Shanghai
+    command:
+      - --meta_server_addrs=metad0:9559
+      - --local_ip=metad0
+      - --ws_ip=metad0
+      - --port=9559
+      - --ws_http_port=19559
+      - --data_path=/data/meta
+      - --log_dir=/logs
+      - --v=0
+      - --minloglevel=0
+    volumes:
+      - nb-meta-data:/data/meta
+      - nb-meta-logs:/logs
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://metad0:19559/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+
+  # ---------------- 存储服务 ----------------
+  storaged0:
+    image: vesoft/nebula-storaged:v3.6.0
+    container_name: nb-storaged
+    restart: unless-stopped
+    networks:
+      - nebula-net
+    depends_on:
+      metad0:
+        condition: service_healthy
+    environment:
+      USER: root
+      TZ: Asia/Shanghai
+    command:
+      - --meta_server_addrs=metad0:9559
+      - --local_ip=storaged0
+      - --ws_ip=storaged0
+      - --port=9779
+      - --ws_http_port=19779
+      - --data_path=/data/storage
+      - --log_dir=/logs
+      - --v=0
+      - --minloglevel=0
+    volumes:
+      - nb-storage-data:/data/storage
+      - nb-storage-logs:/logs
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://storaged0:19779/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  # ---------------- 查询服务 ----------------
+  graphd:
+    image: vesoft/nebula-graphd:v3.6.0
+    container_name: nb-graphd
+    restart: unless-stopped
+    networks:
+      - nebula-net
+    depends_on:
+      metad0:
+        condition: service_healthy
+      storaged0:
+        condition: service_started
+    environment:
+      USER: root
+      TZ: Asia/Shanghai
+    command:
+      - --meta_server_addrs=metad0:9559
+      - --local_ip=graphd
+      - --ws_ip=graphd
+      - --port=9669
+      - --ws_http_port=19669
+      - --log_dir=/logs
+      - --enable_authorize=false
+      - --v=0
+      - --minloglevel=0
+    volumes:
+      - nb-graphd-logs:/logs
+    ports:
+      # 宿主机 9669，便于 nebula-console 直连排查
+      - "9669:9669"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://graphd:19669/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+
+  # ---------------- 让应用等图库就绪 ----------------
+  backend:
+    depends_on:
+      graphd:
+        condition: service_healthy
+
+volumes:
+  nb-meta-data:
+  nb-meta-logs:
+  nb-storage-data:
+  nb-storage-logs:
+  nb-graphd-logs:

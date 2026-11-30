@@ -141,7 +141,7 @@ function App() {
     { key: 'search', node: <JobSearch /> },
     { key: 'fileSearch', node: <FileSearch /> },
     { key: 'trace', node: <JobTrace pendingTrace={pendingTrace} onConsumed={() => setPendingTrace(null)} /> },
-    { key: 'errors', node: <ErrorStats onOpenTrace={openTrace} /> },
+    { key: 'errors', node: <ErrorStats onOpenTrace={openTrace} onOpenImport={() => window.location.assign('/backend')} /> },
     { key: 'ai', node: <AiChat /> },
     { key: 'topology', node: <SubsystemTopology /> },
   ];

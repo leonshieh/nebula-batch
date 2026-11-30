@@ -1,0 +1,18 @@
+# ============================================================================
+# NebulaGraph 连接配置
+# ----------------------------------------------------------------------------
+# 【本机一键部署版】图库由 docker-compose.nebula.yml 在本机拉起，
+# 后端（backend）与数据初始化（importer）都通过服务名 graphd 连接它。
+#
+# 如果你要改成连接外部已部署的集群：
+#   1) host 改成外部 graphd 的 IP / 域名（容器内不能用 localhost，用宿主机 IP）；
+#   2) 重新 `docker compose up -d backend`（nebula.yaml 以只读卷挂载进容器）；
+#   3) 需要重新导数据时再 run 一次 importer。
+# ============================================================================
+
+nebula:
+  host: graphd
+  port: 9669
+  username: root
+  password: nebula
+  space: batch_job_space

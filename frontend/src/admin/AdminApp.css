@@ -1,0 +1,259 @@
+/* ============ /backend 后台管理外壳 ============ */
+
+.admin-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--c-bg);
+}
+
+.admin-topbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 1.5rem;
+  background: #fff;
+  border-bottom: 1px solid var(--c-line);
+}
+
+.admin-topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.admin-topbar-logo {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 14px;
+  background: linear-gradient(135deg, #1f6feb 0%, #38bdf8 100%);
+}
+
+.admin-topbar-brand strong {
+  font-size: 0.98rem;
+  color: var(--c-ink);
+  white-space: nowrap;
+}
+
+.admin-topbar-sub {
+  font-size: 0.78rem;
+  color: var(--c-muted);
+  padding-left: 0.6rem;
+  border-left: 1px solid var(--c-line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-topbar-ops {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 0 0 auto;
+}
+
+.admin-topbar-link {
+  font-size: 0.82rem;
+  color: var(--c-muted);
+  text-decoration: none;
+}
+
+.admin-topbar-link:hover {
+  color: var(--c-brand);
+}
+
+.admin-topbar-btn {
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--c-line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--c-ink-2);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.admin-topbar-btn:hover {
+  border-color: #f3c2c5;
+  color: #b42318;
+}
+
+.admin-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ============ 登录页 ============ */
+
+.gate {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 2rem 1rem;
+  background: radial-gradient(circle at 20% 10%, #e8f1ff 0%, var(--c-bg) 55%);
+}
+
+.gate-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 1.8rem 1.8rem 1.3rem;
+  background: #fff;
+  border: 1px solid var(--c-line);
+  border-radius: 14px;
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.07);
+}
+
+.gate-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: 1rem;
+}
+
+.gate-logo {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 19px;
+  background: linear-gradient(135deg, #1f6feb 0%, #38bdf8 100%);
+  box-shadow: 0 6px 14px rgba(31, 111, 235, 0.28);
+}
+
+.gate-brand h1 {
+  margin: 0;
+  font-size: 1.15rem;
+  color: var(--c-ink);
+}
+
+.gate-brand p {
+  margin: 0.15rem 0 0;
+  font-size: 0.78rem;
+  color: var(--c-muted);
+}
+
+.gate-desc {
+  margin: 0 0 1.1rem;
+  font-size: 0.82rem;
+  line-height: 1.65;
+  color: var(--c-ink-2);
+}
+
+.gate form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.gate label {
+  font-size: 0.8rem;
+  color: var(--c-ink-2);
+  font-weight: 500;
+}
+
+.gate input {
+  width: 100%;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--c-line);
+  border-radius: 7px;
+  font-size: 0.88rem;
+  font-family: inherit;
+  color: var(--c-ink);
+  background: #fbfcfe;
+  box-sizing: border-box;
+}
+
+.gate input:focus {
+  outline: none;
+  border-color: var(--c-brand);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(31, 111, 235, 0.12);
+}
+
+.gate-submit {
+  margin-top: 0.2rem;
+  padding: 0.62rem;
+  border: none;
+  border-radius: 7px;
+  background: var(--c-brand);
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.gate-submit:hover:not(:disabled) {
+  background: #1a5fd0;
+}
+
+.gate-submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.gate-error,
+.gate-notice {
+  margin-top: 0.9rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.gate-error {
+  border: 1px solid #f5c2c0;
+  background: #fef3f2;
+  color: #b42318;
+}
+
+.gate-notice {
+  border: 1px solid #cfe0ff;
+  background: #f6f9ff;
+  color: var(--c-ink-2);
+}
+
+.gate-foot {
+  margin-top: 1.2rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--c-line);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  font-size: 0.74rem;
+  color: var(--c-muted);
+  line-height: 1.6;
+}
+
+.gate-foot code {
+  padding: 0 0.2rem;
+  border-radius: 3px;
+  background: #eef2f8;
+  font-size: 0.72rem;
+}
+
+.gate-foot a {
+  color: var(--c-brand);
+  text-decoration: none;
+}
+
+@media (max-width: 720px) {
+  .admin-topbar-sub {
+    display: none;
+  }
+}

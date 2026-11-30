@@ -4,18 +4,33 @@ server:
 spring:
   application:
     name: nebula-backend
+  config:
+    # 加载根目录 nebula.yaml（容器内挂载到 /app/nebula.yaml），作为 NebulaGraph 连接配置
+    import: optional:file:./nebula.yaml
   mvc:
     async:
       request-timeout: 120000
+  # 后台管理 CSV 导入：单文件 20MB（5000 行以内一般 < 1MB，留足余量）
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 20MB
 
-# 所有连接参数都可由环境变量覆盖（部署包通过 .env -> compose 注入）
+# NebulaGraph 连接参数由根目录 nebula.yaml 提供（nebula.yaml 中的值覆盖以下缺省值）
 nebula:
-  host: ${NEBULA_HOST:localhost}
-  port: ${NEBULA_PORT:9669}
-  username: ${NEBULA_USER:root}
-  password: ${NEBULA_PASSWORD:nebula}
-  space: ${NEBULA_SPACE:batch_job_space}
+  host: localhost
+  port: 9669
+  username: root
+  password: nebula
+  space: batch_job_space
   connection-pool-size: 30
+
+# 链路「异常统计」数据来源（job_error）
+#   source: nebula | sqlite | both（默认 both：图库 + 本地 sqlite 合并，按 VID 去重）
+#   db:     sqlite 文件路径（容器内默认 /app/data/job_error.sqlite，由 compose 挂载）
+job_error:
+  source: ${JOB_ERROR_SOURCE:both}
+  db: ${JOB_ERROR_DB:/app/data/job_error.sqlite}
 
 # AI 助手（OpenAI 兼容协议：DeepSeek / 通义 compatible-mode / OpenAI / vLLM 均可）
 ai:
@@ -28,6 +43,11 @@ ai:
   max-tool-rounds: 4
   timeout-seconds: 120
   allow-ngql: ${AI_ALLOW_NGQL:false}
+
+# 后台管理（/backend 页面）管理员 token，由 docker compose 从 .env 的 ADMIN_TOKEN 注入。
+# 留空则后台接口全部拒绝（503），不会默认放行。
+admin:
+  token: ${ADMIN_TOKEN:}
 
 logging:
   level:

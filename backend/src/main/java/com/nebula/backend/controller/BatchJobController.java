@@ -2,6 +2,7 @@ package com.nebula.backend.controller;
 
 import com.nebula.backend.dto.*;
 import com.nebula.backend.service.GraphVisualizationService;
+import com.nebula.backend.service.JobErrorQueryService;
 import com.nebula.backend.service.NebulaService;
 import com.vesoft.nebula.client.graph.data.ResultSet;
 import com.vesoft.nebula.client.graph.net.Session;
@@ -19,8 +20,11 @@ import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 @Slf4j
 @RestController
@@ -29,6 +33,9 @@ public class BatchJobController {
 
     @Autowired
     private NebulaService nebulaService;
+
+    @Autowired
+    private JobErrorQueryService jobErrorQueryService;
 
     @Autowired
     private GraphVisualizationService graphVisualizationService;
@@ -46,7 +53,47 @@ public class BatchJobController {
                 request.getDownstreamMaxLength()
         );
 
+        // 用统一数据源（Nebula + sqlite）补充链路异常处理记录，保证「链路溯源」与「异常统计」数据一致
+        enrichErrorSolutions(response);
+
         return ResponseEntity.ok(response);
+    }
+
+    /** 收集链路中出现的作业名，回填异常处理记录与命中作业数。 */
+    private void enrichErrorSolutions(JobTraceResponse response) {
+        if (response == null) {
+            return;
+        }
+        Set<String> involved = new LinkedHashSet<>();
+        if (response.getTargetJob() != null) {
+            involved.add(response.getTargetJob().getJobName());
+        }
+        collectJobNames(response.getUpstreamPaths(), involved);
+        collectJobNames(response.getDownstreamPaths(), involved);
+
+        List<JobErrorRecord> solutions = jobErrorQueryService.findByJobNames(involved);
+        response.setErrorSolutions(solutions);
+        response.setErrorJobCount((int) solutions.stream()
+                .map(JobErrorRecord::getJobName)
+                .filter(Objects::nonNull)
+                .distinct()
+                .count());
+    }
+
+    private void collectJobNames(List<List<JobInfo>> paths, Set<String> target) {
+        if (paths == null) {
+            return;
+        }
+        for (List<JobInfo> path : paths) {
+            if (path == null) {
+                continue;
+            }
+            for (JobInfo job : path) {
+                if (job != null) {
+                    target.add(job.getJobName());
+                }
+            }
+        }
     }
 
     @PostMapping("/jobs/topology/image")

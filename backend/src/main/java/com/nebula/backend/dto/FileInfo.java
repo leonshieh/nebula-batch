@@ -14,6 +14,8 @@ import java.util.List;
 public class FileInfo {
 
     private String fileName;
+    /** 文件中文名称（数据源里可选的 file_name_cn） */
+    private String fileNameCn;
     private String fileType;
     private String fileCategory;
     private String description;

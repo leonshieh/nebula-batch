@@ -48,6 +48,21 @@ if [ -n "${FTOTAL:-}" ] && [ "$FTOTAL" -gt 0 ]; then pass "POST /api/files/searc
 HTTP=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/files/export/csv" -H 'Content-Type: application/json' -d '{"fileName":""}')
 if [ "$HTTP" = "200" ]; then pass "POST /api/files/export/csv" "http=200"; else fail "POST /api/files/export/csv" "http=$HTTP"; fi
 
+# ---------------- 后台管理鉴权 ----------------
+TOKEN=$(grep -E '^ADMIN_TOKEN=' .env 2>/dev/null | cut -d= -f2 | tr -d ' \r')
+if [ -n "${TOKEN:-}" ]; then
+  CODE=$(curl -s -o /dev/null -w '%{http_code}' -H "X-Admin-Token: $TOKEN" "$BASE/api/admin/auth/verify")
+  if [ "$CODE" = "200" ]; then pass "GET /api/admin/auth/verify (带 token)" "http=200"; else fail "GET /api/admin/auth/verify (带 token)" "http=$CODE"; fi
+
+  CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/admin/auth/verify")
+  if [ "$CODE" = "401" ]; then pass "GET /api/admin/auth/verify (无 token)" "http=401"; else fail "GET /api/admin/auth/verify (无 token)" "expect 401, got $CODE"; fi
+
+  CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/maintenance/schema")
+  if [ "$CODE" = "401" ]; then pass "GET /api/maintenance/schema (无 token)" "http=401"; else fail "GET /api/maintenance/schema (无 token)" "expect 401, got $CODE"; fi
+else
+  echo "  [SKIP] 后台鉴权（.env 里没有 ADMIN_TOKEN）"
+fi
+
 echo ""
 if [ "$FAILED" -gt 0 ]; then echo "=== $FAILED check(s) failed ==="; exit 1; fi
 echo "=== all checks passed ==="

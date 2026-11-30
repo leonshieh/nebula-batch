@@ -2,8 +2,10 @@
 # 文件节点模型
 
 # 标签创建语句
+# file_name_cn：文件中文名称（可选）
 TAG_CREATION_QUERY = '''CREATE TAG IF NOT EXISTS file(
     file_name string,
+    file_name_cn string,
     file_type string,
     file_category string,
     description string,
@@ -13,9 +15,9 @@ TAG_CREATION_QUERY = '''CREATE TAG IF NOT EXISTS file(
 INDEX_CREATION_QUERY = 'CREATE TAG INDEX IF NOT EXISTS file_name_index ON file(file_name(255))'
 
 NODE_INSERT_TEMPLATE = '''INSERT VERTEX file(
-    file_name, file_type, file_category, description, project_name
+    file_name, file_name_cn, file_type, file_category, description, project_name
 ) VALUES "{file_name}":(
-    "{file_name}", "{file_type}", "{file_category}", "{description}", "{project_name}"
+    "{file_name}", "{file_name_cn}", "{file_type}", "{file_category}", "{description}", "{project_name}"
 )'''
 
 VALIDATION_QUERIES = {

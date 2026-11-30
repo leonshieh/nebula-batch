@@ -1,6 +1,7 @@
 # Nebula 批量作业管理系统 —— 一键部署包
 
-> 目标：在**任意装有 Docker 的机器**上，用两条命令把整套系统（图库 + 后端 + 前端 + 数据）跑起来。
+> 目标：在**任意装有 Docker 的机器**上，用两条命令把整套系统（后端 + 前端 + 数据）跑起来。
+> **NebulaGraph 为外部已部署集群**，通过根目录 `nebula.yaml` 连接，不再由本 compose 编排 metad/storaged/graphd。
 >
 > ```bash
 > docker compose up -d --build      # 1. 起服务（首次 5~15 分钟）
@@ -13,12 +14,13 @@
 
 ## 1. 这份部署包和原始 zip 有什么不同
 
-原仓库是"三个模块 + 一份离线部署文档"，但直接 `docker compose up` 是跑不起来的：compose 里只有后端和前端，**没有 NebulaGraph**，也没有建图/导数的一键入口。本包做了 6 处必要改动（不改业务逻辑）：
+原仓库是"三个模块 + 一份离线部署文档"，但直接 `docker compose up` 是跑不起来的：compose 里只有后端和前端，**没有 NebulaGraph**，也没有建图/导数的一键入口。本包做了以下必要改动（不改业务逻辑）：
 
 | # | 文件 | 改动 | 原因 |
 |---|---|---|---|
-| 1 | `docker-compose.yml` | 全新编写：补齐 `metad / storaged / graphd` 三件套 + 持久卷 + 网络 + 一次性 `importer` | 原 compose 缺图库，等于"没数据库的应用" |
-| 2 | `batch-job/Dockerfile` + `docker-entrypoint.sh` | 新增：把建空间→建 Schema→导入数据串成一次执行，并等待 graphd 就绪 | 原来要在宿主机装 Python 手动跑 3 个脚本 |
+| 1 | `docker-compose.yml` | 编排 backend / frontend / importer；**NebulaGraph 改为外部集群，经 `nebula.yaml` 连接**（不再编排 metad/storaged/graphd） | 图库独立部署，连接参数集中管理 |
+| 1a | `nebula.yaml` | 新增：NebulaGraph 连接配置（host/port/账号/空间），后端与 importer 统一读取 | 外部集群的连接参数集中到一处 |
+| 2 | `batch-job/Dockerfile` + `docker-entrypoint.sh` | 把建空间→建 Schema→导入数据串成一次执行，并等待外部 graphd 就绪 | 原来要在宿主机装 Python 手动跑 3 个脚本 |
 | 3 | `batch-job/scripts/recreate_space.py` | 去掉 `charset=utf8, collate=utf8_bin` | NebulaGraph **3.x 已移除**这两个参数，带上必报 `Unsupported option`，建空间直接失败 |
 | 4 | `backend/.../FileSearchRequest.java` | 4 个字段加 `@Builder.Default` | Lombok `@Builder` 会丢弃字段初始值 → `pageSize=0 / sortBy=null`，`/api/files/export/csv` 必 500（NPE） |
 | 5 | `backend/.../NebulaConfig.java` | 连接 NebulaGraph 改为最多重试 40 次（约 2 分钟） | 原实现只连一次，图库晚就绪就永久不可用，只能重启容器 |
@@ -32,25 +34,19 @@
 ## 2. 架构与端口
 
 ```
-                 ┌──────────────────────────── docker compose 网络 nebula-net ───────────────────────────┐
-  浏览器 ──80──▶  │ frontend (Nginx)  ──/api──▶  backend (Spring Boot 8080)  ──9669──▶  graphd              │
-                 │                                    │                                     │               │
-                 │                                    └─────────────── 无状态 ───────────────┤               │
-                 │                                                                          ▼               │
-                 │                                                          storaged  ◀──▶ metad             │
-                 └───────────────────────────────────────────────────────────────────────────────────────────┘
-                                     importer（一次性）：建 space → 建 schema → 导入 CSV
+   浏览器 ──8083──▶  frontend (Nginx)  ──/api──▶  backend (Spring Boot 8080)
+                                                           │
+                                                           └── nebula.yaml ──▶ 外部 NebulaGraph 集群 (graphd)
+                               importer（一次性）：建 space → 建 schema → 导入 CSV（同样读取 nebula.yaml）
 ```
 
 | 服务 | 容器名 | 宿主机端口 | 说明 |
 |---|---|---|---|
-| frontend | nb-frontend | **80**（可改 `WEB_PORT`） | React 构建产物 + Nginx，反代 `/api` |
+| frontend | nb-frontend | **8083** | React 构建产物 + Nginx，反代 `/api` |
 | backend | nb-backend | **8080**（可改 `API_PORT`） | REST API，健康检查 `/api/health` |
-| graphd | nb-graphd | **9669**（可改 `GRAPH_PORT`） | 图库查询入口，仅供本机调试/Browser |
-| storaged / metad | nb-storaged / nb-metad | 不暴露 | 存储与元数据，数据在命名卷里 |
 | importer | nb-importer | 不暴露 | 一次性任务，`profile=init` |
 
-数据持久化：`metad-data`、`storaged-data` 两个命名卷。`docker compose down` 不会删数据，`stop.ps1 -Purge` / `stop.sh --purge`（即 `down -v`）才会清空。
+**NebulaGraph**：外部已部署集群（metad/storaged/graphd 不在本 compose 中），连接参数在根目录 `nebula.yaml`。后端与 importer 通过该文件连接 graphd；改 `nebula.yaml` 后重启 backend（或重新 run importer）即生效。
 
 ---
 
@@ -62,13 +58,30 @@
 - **macOS**：Docker Desktop。
 - **Linux**：Docker Engine 20.10+ 与 Compose v2 插件（`docker compose version` 有输出）。
 
-资源要求：**≥ 4 核 / 8 GB 内存 / 20 GB 空闲磁盘**（NebulaGraph 三个容器 + 两个构建镜像比较吃内存，WSL2 默认内存上限可能不够，见 §8）。
+资源要求：**≥ 4 核 / 8 GB 内存 / 20 GB 空闲磁盘**（两个构建镜像比较吃内存，WSL2 默认内存上限可能不够，见 §8）。
+
+> **前置：先配置 `nebula.yaml`**。NebulaGraph 为外部集群，部署前需在根目录 `nebula.yaml` 中填好外部 graphd 的地址、账号、空间（见 §4.0）。
 
 首次运行需要能访问：Docker Hub（拉镜像）、Maven 中央仓库（后端依赖）、npm 源（前端依赖）。内网环境见 §9。
 
 ---
 
 ## 4. 快速开始
+
+### 4.0 配置 NebulaGraph 连接（必做）
+
+NebulaGraph 为外部已部署集群，连接参数集中在根目录 `nebula.yaml`：
+
+```yaml
+nebula:
+  host: 192.168.1.100   # 外部 graphd 地址（容器访问需用宿主机 IP 或域名）
+  port: 9669
+  username: root
+  password: nebula
+  space: batch_job_space
+```
+
+按实际外部集群修改 `host` 等字段。后端与 importer 都读取本文件，改后重启 backend（或重新 run importer）生效。
 
 ### 4.1 Windows（PowerShell）
 
@@ -95,7 +108,10 @@ chmod +x start.sh stop.sh verify.sh batch-job/docker-entrypoint.sh
 
 ```bash
 cp .env.example .env
+# 1. 按外部集群修改 nebula.yaml 连接配置
+# 2. 起服务
 docker compose up -d --build
+# 3. 构建并运行 importer 初始化图数据
 docker compose --profile init build importer
 docker compose --profile init run --rm importer
 ```
@@ -103,9 +119,9 @@ docker compose --profile init run --rm importer
 ### 4.4 成功后的样子
 
 ```
-  Frontend : http://localhost
+  Frontend : http://localhost:8083
   Backend  : http://localhost:8080/api/health
-  Graphd   : localhost:9669 (debug only)
+  图库     : 外部 NebulaGraph 集群（见 nebula.yaml）
 ```
 
 浏览器打开 <http://localhost>，应看到「Nebula 批量作业管理系统」，三个可用页签：**作业检索 / 文件检索 / 链路溯源**（"子系统拓扑"页签在 `frontend/src/config/tabs.json` 里默认隐藏）。
@@ -116,11 +132,10 @@ docker compose --profile init run --rm importer
 
 | 阶段 | 耗时 | 说明 |
 |---|---|---|
-| 拉取镜像 | 2~6 min | nebula 三件套约 1 GB，maven/node/nginx 基础镜像若干 |
+| 拉取镜像 | 1~4 min | maven/node/nginx 基础镜像若干（NebulaGraph 为外部集群，不在 compose 拉取） |
 | 构建 backend | 3~8 min | 首次要下 Spring Boot 全家桶 |
 | 构建 frontend | 1~3 min | npm 依赖 |
-| graphd 就绪 | 20~60 s | metad 选主 + storaged 注册 |
-| backend 健康 | 启动后再等 10~40 s | 内置 2 分钟重试窗口 |
+| backend 健康 | 启动后再等 10~40 s | 内置 2 分钟重试窗口，等待外部 graphd 可连 |
 | importer 导数据 | 3~6 min | 4000 作业 + 4000 BELONGS_TO + 3600 内部依赖 + 10054 文件关系 + 1000 跨系统依赖，逐条 INSERT |
 
 看进度：
@@ -128,7 +143,7 @@ docker compose --profile init run --rm importer
 ```bash
 docker compose ps
 docker compose logs -f backend
-docker compose logs -f graphd
+# 外部 NebulaGraph 集群日志不在 compose 内，需到其部署处查看
 ```
 
 ---
@@ -159,14 +174,54 @@ curl -X POST http://localhost/api/jobs/search -H 'Content-Type: application/json
 |---|---|
 | 启动 | `docker compose up -d`（或 `.\start.ps1 -SkipBuild`） |
 | 停止（保留数据） | `docker compose down`（或 `.\stop.ps1`） |
-| 停止并清空图数据 | `docker compose down -v`（或 `.\stop.ps1 -Purge`） |
+| 停止并清空应用容器 | `docker compose down -v`（或 `.\stop.ps1 -Purge`）；**图库数据在外部集群，不受影响** |
 | 重新导入数据 | `docker compose --profile init run --rm importer`（或 `.\start.ps1 -Reinit`） |
 | 改后端代码后重建 | `docker compose up -d --build backend` |
 | 改前端代码后重建 | `docker compose up -d --build frontend` |
-| 进图库执行 nGQL | `docker run --rm -it --network nebula-batch-job_nebula-net vesoft/nebula-console:v3.6.0 -addr graphd -port 9669 -u root -p nebula` |
+| 改图库连接后生效 | 改 `nebula.yaml` → `docker compose restart backend`（importer 重新 run 时生效） |
+| 进图库执行 nGQL | `docker run --rm -it vesoft/nebula-console:v3.6.0 -addr <nebula.yaml中的host> -port 9669 -u root -p nebula` |
 | 看后端日志 | `docker compose logs -f --tail 200 backend` |
 
 > ⚠️ `importer` 是**破坏性**的：它会 `DROP SPACE` 再重建，等于清空重灌。只想增量导数据请改脚本，不要直接跑。
+
+### 完整初始化（图空间 · Schema · 数据）
+
+图数据初始化 = **建空间 → 建 Schema → 导数据**（存储节点由外部集群负责，无需 importer 注册）。两种方式任选其一。
+
+#### 方式一：Docker 内一键完成（推荐）
+
+```bash
+docker compose --profile init build importer
+docker compose --profile init run --rm importer
+```
+
+importer 容器读取 `nebula.yaml` 连接外部图库，自动完成：重建空间 → 建 Schema → 重建索引 → 导数据（两轮，覆盖语义幂等）。跑完即可，无需手动干预。
+
+#### 方式二：宿主机手动逐步执行（便于排查）
+
+脚本统一从 `nebula.yaml` 读取连接配置，在宿主机用 conda 的 `nebula` 环境直接运行：
+
+```bash
+cd batch-job
+
+# 0. 前置：外部 NebulaGraph 集群已启动，且 nebula.yaml 配置正确
+
+# 1. 重建空间（VID: FIXED_STRING(255)）
+conda run -n nebula python scripts/recreate_space.py
+
+# 2. 重建 Schema
+conda run -n nebula python scripts/recreate_schema.py
+
+# 3. 导入数据
+conda run -n nebula python scripts/import_mock_data.py
+
+# 4. 验证
+conda run -n nebula python scripts/check_space_config.py
+```
+
+> **说明**：脚本连接信息来自项目根目录 `nebula.yaml`，无需再设 `NEBULA_HOST` 等环境变量。
+>
+> **注意**：方式二会 `DROP SPACE` 重建空间，属**破坏性**操作，导数据前请确认空间可重建。
 
 ### 换成自己的数据
 
@@ -191,7 +246,7 @@ curl -X POST http://localhost/api/jobs/search -H 'Content-Type: application/json
 | 构建 backend 卡在下载依赖 | 内网/代理：在 `.env` 填 `HTTP_PROXY/HTTPS_PROXY` 后 `docker compose build backend` |
 | 构建 frontend 卡 npm | 改 `.env` 的 `NPM_REGISTRY`（默认 npmmirror；海外可改回 `https://registry.npmjs.org`） |
 | `port is already allocated` | 80/8080 被占用：改 `.env` 的 `WEB_PORT`/`API_PORT` 后 `docker compose up -d` |
-| backend 日志出现 `连接 NebulaGraph 失败` 反复重试 | graphd 还没起好，等 1~2 分钟；仍失败看 `docker compose logs graphd`，常见是内存不足导致 metad 崩溃 |
+| backend 日志出现 `连接 NebulaGraph 失败` 反复重试 | 检查 `nebula.yaml` 中 `host/port` 是否指向可达的外部 graphd；外部集群未启动或地址/端口不对 |
 | `verify.ps1` 中拓扑 nodes=0 | 数据没导入成功：`docker compose --profile init run --rm importer` 看报错；或 `docker compose logs backend` 找 nGQL 错误 |
 | 前端能开但接口 502 | backend 未就绪/已崩：`docker compose ps` + `docker compose logs backend` |
 | 链路溯源很慢或 504 | 深度调到 20 + 高分支会枚举出巨量路径；先把 `upstreamMaxLength/downstreamMaxLength` 调到 3~5 |
@@ -207,10 +262,11 @@ curl -X POST http://localhost/api/jobs/search -H 'Content-Type: application/json
 ```bash
 docker compose build
 docker save -o nebula-images.tar \
-  vesoft/nebula-metad:v3.6.0 vesoft/nebula-storaged:v3.6.0 vesoft/nebula-graphd:v3.6.0 \
   nebula-backend:1.0.0 nebula-frontend:1.0.0 nebula-importer:1.0.0
 tar -czf nebula-deploy.tar.gz nebula-deploy
 ```
+
+> NebulaGraph 为外部集群，其镜像不在本部署包内，需在内网单独准备。
 
 2. 内网机器上：
 
@@ -312,12 +368,14 @@ nebula-deploy/
 
 原因：**NebulaGraph 3.x 不会自动注册存储节点**，必须先执行一次 `ADD HOSTS`，否则建不了空间。
 
-处理（importer 的 `[2/6]` 步骤已内置）：
+处理：图库已改为外部集群，**存储节点注册由外部集群管理员负责**（importer 不再执行 `ADD HOSTS`，仅做就绪检查并告警）。在外部集群侧执行：
 
 ```ngql
-ADD HOSTS "storaged":9779;      -- 已注册会返回 Existed!，可忽略
-SHOW HOSTS STORAGE;              -- 等到 Status = ONLINE
+ADD HOSTS "<storaged地址>":9779;      -- 已注册会返回 Existed!，可忽略
+SHOW HOSTS STORAGE;                   -- 等到 Status = ONLINE
 ```
+
+确认外部集群存储节点全部 ONLINE 后，再运行 importer 初始化数据（见 [§7 日常操作 → 完整初始化](#完整初始化图空间--schema--数据)）。
 
 ### 13.4 首轮导入大量边失败（分区 leader 未就绪）
 
@@ -493,9 +551,8 @@ frontend/src/components/
 初始化时会自动执行；也可以单独跑（可重复执行，按 VID 覆盖，不会重复）：
 
 ```bash
-# 容器内（推荐）
-docker run --rm -v "$PWD/batch-job:/app" -w /app \
-  --network nebula-batch-job_nebula-net -e NEBULA_HOST=graphd \
+# 容器内（推荐）：挂载 batch-job 与 nebula.yaml，脚本自动读取连接配置
+docker run --rm -v "$PWD/batch-job:/app" -v "$PWD/nebula.yaml:/app/nebula.yaml:ro" -w /app \
   --entrypoint python nebula-importer:1.0.0 scripts/apply_error_records.py
 ```
 

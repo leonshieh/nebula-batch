@@ -112,3 +112,15 @@ nebula-batch-job/data/*/
 
 # macOS
 .DS_Store
+
+# docker
+.docker-cfg
+nebula-images.tar
+
+# 本机部署脚本产生的临时文件
+.docker-cfg/
+.shots/profile*/
+.shots/crash/
+
+# 本地 npm 调试产物
+.npm-cache/

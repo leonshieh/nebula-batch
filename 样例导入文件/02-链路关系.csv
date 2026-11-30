@@ -1,0 +1,3 @@
+﻿源作业,目标作业,依赖类型,上游文件名称,接收文件名称
+job_A_demo_load_ORDER_9001,job_A_demo_exp_ORDER_9003,INTERNAL,,
+job_A_demo_exp_ORDER_9003,job_B_demo_load_SETTLE_9001,EXTERNAL,ORDER_EXP_20261128.dat,SETTLE_RECV_20261128.dat

@@ -1,29 +1,30 @@
 #!/bin/sh
-# 初始化流程：
+# 初始化流程（图库为外部已部署集群，通过 nebula.yaml 连接）：
 #   1) 等 graphd 端口
-#   2) 注册 storaged 并等待 ONLINE（Nebula 3.x 必须 ADD HOSTS，否则 CREATE SPACE 报 Host not enough!）
+#   2) 检查存储节点就绪（外部集群应已就绪，仅告警）
 #   3) 建 space   4) 建 schema   5) 导数据   6) 核对
 set -e
 
-HOST="${NEBULA_HOST:-graphd}"
-PORT="${NEBULA_PORT:-9669}"
-
 echo "=============================================="
 echo " Nebula 批量作业数据初始化"
-echo " 目标图库: ${HOST}:${PORT}  空间: ${NEBULA_SPACE:-batch_job_space}"
-echo " 存储节点: ${STORAGE_HOST:-storaged}:${STORAGE_PORT:-9779}"
+echo " 目标图库: 见 nebula.yaml（外部 NebulaGraph 集群）"
+echo " 空间: ${NEBULA_SPACE:-batch_job_space}"
 echo "=============================================="
 
 echo "[1/6] 等待 graphd 就绪（最多 6 分钟）..."
-python - "$HOST" "$PORT" <<'PY'
-import socket, sys, time
-host, port = sys.argv[1], int(sys.argv[2])
+python - <<'PY'
+import sys, time
+from src.services.nebula_config import load_nebula_config
+
+cfg = load_nebula_config()
+host, port = cfg['host'], cfg['port']
 deadline = time.time() + 360
 while time.time() < deadline:
     try:
+        import socket
         s = socket.create_connection((host, port), timeout=2)
         s.close()
-        print("      graphd 已就绪")
+        print("      graphd 已就绪: %s:%s" % (host, port))
         sys.exit(0)
     except OSError:
         time.sleep(3)
@@ -33,61 +34,41 @@ PY
 
 cd /app
 
-echo "[2/6] 注册 storaged 并等待其上线..."
+echo "[2/6] 检查存储节点就绪（外部集群应已注册并 ONLINE，仅告警）..."
 python - <<'PY'
-import os, sys, time
-
+import sys
+from src.services.nebula_config import load_nebula_config
 from nebula3.gclient.net import ConnectionPool
 from nebula3.Config import Config
 
-host = os.environ.get('NEBULA_HOST', 'graphd')
-port = int(os.environ.get('NEBULA_PORT', '9669'))
-s_host = os.environ.get('STORAGE_HOST', 'storaged')
-s_port = int(os.environ.get('STORAGE_PORT', '9779'))
-user = os.environ.get('NEBULA_USER', 'root')
-pwd = os.environ.get('NEBULA_PASSWORD', 'nebula')
-
-cfg = Config()
-cfg.max_connection_pool_size = 2
+cfg = load_nebula_config()
+c = Config()
+c.max_connection_pool_size = 2
 pool = ConnectionPool()
-if not pool.init([(host, port)], cfg):
+if not pool.init([(cfg['host'], cfg['port'])], c):
     print('      连接 graphd 失败', file=sys.stderr)
     sys.exit(1)
-session = pool.get_session(user, pwd)
+session = pool.get_session(cfg['username'], cfg['password'])
 
-target = '"%s":%d' % (s_host, s_port)
-
-# NebulaGraph 3.x：storage 主机必须显式注册，否则 CREATE SPACE 会报 Host not enough!
-r = session.execute('ADD HOSTS %s' % target)
-msg = ''
-try:
-    msg = r.error_msg()
-except Exception:
-    msg = 'unknown'
+r = session.execute('SHOW HOSTS STORAGE')
+online = 0
+total = 0
 if r.is_succeeded():
-    print('      ADD HOSTS %s -> OK' % target)
-elif 'Existed' in msg:
-    print('      ADD HOSTS %s -> 已注册（忽略）' % target)
+    for i in range(r.row_size()):
+        vals = r.row_values(i)
+        total += 1
+        try:
+            status = vals[2].as_string()
+        except Exception:
+            status = str(vals[2])
+        if status == 'ONLINE':
+            online += 1
+if total > 0 and online == total:
+    print('      存储节点已全部 ONLINE（%d/%d）' % (online, total))
 else:
-    print('      ADD HOSTS %s -> %s' % (target, msg))
-
-deadline = time.time() + 240
-while time.time() < deadline:
-    r = session.execute('SHOW HOSTS STORAGE')
-    if r.is_succeeded():
-        for i in range(r.row_size()):
-            vals = r.row_values(i)
-            try:
-                status = vals[2].as_string()
-            except Exception:
-                status = str(vals[2])
-            if status == 'ONLINE':
-                print('      storaged ONLINE')
-                sys.exit(0)
-    time.sleep(3)
-
-print('      storaged 未在 4 分钟内上线', file=sys.stderr)
-sys.exit(1)
+    print('      [警告] 存储节点未全部 ONLINE（%d/%d），CREATE SPACE 可能报 Host not enough!'
+          % (online, total), file=sys.stderr)
+pool.close()
 PY
 
 echo "[3/6] 重建图空间（VID=FIXED_STRING(255)）..."
@@ -114,19 +95,18 @@ python scripts/apply_error_records.py || echo "      [警告] 异常处理表导
 # 同时刚建好的空间分区 leader 需要时间就绪，过早 INSERT 会静默失败。
 echo "[4/6] 等待索引构建完成 + 分区就绪..."
 python - <<'PY'
-import os, sys, time
-
+import sys, time
+from src.services.nebula_config import load_nebula_config
 from nebula3.gclient.net import ConnectionPool
 from nebula3.Config import Config
 
-cfg = Config()
-cfg.max_connection_pool_size = 2
+cfg = load_nebula_config()
+c = Config()
+c.max_connection_pool_size = 2
 pool = ConnectionPool()
-pool.init([(os.environ.get('NEBULA_HOST', 'graphd'),
-            int(os.environ.get('NEBULA_PORT', '9669')))], cfg)
-session = pool.get_session(os.environ.get('NEBULA_USER', 'root'),
-                           os.environ.get('NEBULA_PASSWORD', 'nebula'))
-session.execute('USE %s' % os.environ.get('NEBULA_SPACE', 'batch_job_space'))
+pool.init([(cfg['host'], cfg['port'])], c)
+session = pool.get_session(cfg['username'], cfg['password'])
+session.execute('USE %s' % cfg['space'])
 
 tag_indexes = ['job_name_index', 'job_project_name_index', 'project_name_index', 'file_name_index']
 edge_indexes = ['input_file_index', 'output_file_index', 'depends_on_job_index', 'belongs_to_index']
@@ -178,19 +158,18 @@ python scripts/import_mock_data.py
 
 echo "[6/6] 数据核对 + 空间配置："
 python - <<'PY'
-import os, sys
-
+import sys
+from src.services.nebula_config import load_nebula_config
 from nebula3.gclient.net import ConnectionPool
 from nebula3.Config import Config
 
-cfg = Config()
-cfg.max_connection_pool_size = 2
+cfg = load_nebula_config()
+c = Config()
+c.max_connection_pool_size = 2
 pool = ConnectionPool()
-pool.init([(os.environ.get('NEBULA_HOST', 'graphd'),
-            int(os.environ.get('NEBULA_PORT', '9669')))], cfg)
-session = pool.get_session(os.environ.get('NEBULA_USER', 'root'),
-                           os.environ.get('NEBULA_PASSWORD', 'nebula'))
-session.execute('USE %s' % os.environ.get('NEBULA_SPACE', 'batch_job_space'))
+pool.init([(cfg['host'], cfg['port'])], c)
+session = pool.get_session(cfg['username'], cfg['password'])
+session.execute('USE %s' % cfg['space'])
 
 checks = [
     ('job 节点', 'LOOKUP ON job YIELD id(vertex) AS x'),
@@ -211,6 +190,7 @@ for label, q in checks:
 
 if failed:
     print('      [警告] 有 %d 项为空，请检查上面的导入日志' % failed, file=sys.stderr)
+pool.close()
 PY
 
 python scripts/check_space_config.py || true

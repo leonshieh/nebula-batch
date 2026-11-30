@@ -1,21 +1,64 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { batchJobApi } from '../services/api';
 import cytoscape from 'cytoscape';
+import dagrePlugin from 'cytoscape-dagre';
 import MarkdownMessage from './MarkdownMessage';
 import './JobTrace.css';
+
+// 分层有向布局：上游在左、目标居中、下游在右，比力导向（cose）可读得多
+let dagreReady = false;
+try {
+  cytoscape.use(dagrePlugin);
+  dagreReady = true;
+} catch (e) {
+  dagreReady = false;
+}
+
+/** 节点所属子系统：作业看 project_name；文件看 file 属性，跨系统接收文件从 VID 后缀兜底 */
+// 子系统配色：A 蓝 / B 绿 / C 橙 / D 紫，其它灰
+const PROJECT_COLORS = {
+  ENGINEER_A: '#3B82F6',
+  ENGINEER_B: '#10B981',
+  ENGINEER_C: '#F59E0B',
+  ENGINEER_D: '#8B5CF6',
+};
+const colorOfProject = (project) => PROJECT_COLORS[project] || '#94A3B8';
+
+const projectOfNode = (node) => {
+  if (!node) return '';
+  const known = node.properties?.projectName || node.fileProperties?.projectName;
+  if (known) return known;
+  if (node.type === 'file') {
+    const m = /(ENGINEER_[A-Z])$/.exec(node.id || '');
+    if (m) return m[1];
+  }
+  return '';
+};
+
+/** 画布上显示的名字：作业名太长时保留首尾，完整名在悬浮提示里 */
+const shortLabel = (name, max = 26) => {
+  if (!name) return '';
+  return name.length <= max ? name : `${name.slice(0, max - 8)}…${name.slice(-6)}`;
+};
 
 function JobTrace({ pendingTrace, onConsumed }) {
   const [formData, setFormData] = useState({
     jobName: '',
     projectName: '',
-    upstreamMaxLength: 10,
-    downstreamMaxLength: 10,
+    upstreamMaxLength: 3,
+    downstreamMaxLength: 3,
   });
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [graphData, setGraphData] = useState(null);
   const [filteredGraphData, setFilteredGraphData] = useState(null);
+  const [showFiles, setShowFiles] = useState(false);
+  const [graphMeta, setGraphMeta] = useState(null);
+  // null = 不筛选；数组 = 只显示这些子系统
+  const [selectedProjects, setSelectedProjects] = useState(null);
+  const [onlyCross, setOnlyCross] = useState(false);
+  const [swimlane, setSwimlane] = useState(true);
   const [aiText, setAiText] = useState(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState(null);
@@ -31,6 +74,7 @@ function JobTrace({ pendingTrace, onConsumed }) {
   const [tooltip, setTooltip] = useState({ visible: false, x: 0, y: 0, content: null });
 
   const cyContainerRef = useRef(null);
+  const layoutOptionsRef = useRef(null);
   const cyRef = useRef(null);
   const upstreamInputRef = useRef(null);
   const downstreamInputRef = useRef(null);
@@ -261,33 +305,165 @@ function JobTrace({ pendingTrace, onConsumed }) {
     if (filteredGraphData && cyContainerRef.current) {
       if (cyRef.current) {
         cyRef.current.destroy();
+        cyRef.current = null;
       }
 
-      const nodeMap = {};
-      filteredGraphData.nodes.forEach(node => {
-        nodeMap[node.id] = node;
+      const allNodes = filteredGraphData.nodes || [];
+      const allEdges = filteredGraphData.edges || [];
+      const totalFiles = allNodes.filter((n) => n.type === 'file').length;
+      const targetJobName = result?.targetJob?.jobName;
+
+      // 文件节点数量通常是作业的 2 倍以上，是"看着乱"的主要来源：
+      // 默认只画作业层，需要看文件传递时再勾选「显示文件节点」
+      // 第一层：文件节点开关
+      let layerNodes = showFiles ? allNodes : allNodes.filter((n) => n.type !== 'file');
+      // 第二层：子系统筛选
+      if (selectedProjects !== null) {
+        const picked = new Set(selectedProjects);
+        layerNodes = layerNodes.filter((n) => picked.has(projectOfNode(n) || '未知'));
+      }
+      let visibleNodes = layerNodes;
+      const visibleIds = new Set(visibleNodes.map((n) => n.id));
+      const nodeById = new Map(visibleNodes.map((n) => [n.id, n]));
+
+      let visibleEdges = allEdges.filter(
+        (e) => visibleIds.has(e.source) && visibleIds.has(e.target)
+      );
+
+      // 隐藏文件时，跨系统依赖（作业→输出文件→FILE_TRANSFER→接收文件→作业）会断掉，
+      // 按 file 链路把作业级直连补回来，避免出现孤立节点
+      if (!showFiles) {
+        const outByJob = new Map();
+        const jobsByInputFile = new Map();
+        const transferByFile = new Map();
+        const addTo = (map, key, val) => {
+          if (!map.has(key)) map.set(key, new Set());
+          map.get(key).add(val);
+        };
+        allEdges.forEach((e) => {
+          if (e.type === 'OUTPUT_FILE') addTo(outByJob, e.source, e.target);
+          else if (e.type === 'INPUT_FILE') addTo(jobsByInputFile, e.source, e.target);
+          else if (e.type === 'FILE_TRANSFER') addTo(transferByFile, e.source, e.target);
+        });
+        const seen = new Set(visibleEdges.map((e) => `${e.source}->${e.target}`));
+        outByJob.forEach((files, jobA) => {
+          if (!visibleIds.has(jobA)) return;
+          files.forEach((f1) => {
+            (transferByFile.get(f1) || []).forEach((f2) => {
+              (jobsByInputFile.get(f2) || []).forEach((jobB) => {
+                if (jobA === jobB || !visibleIds.has(jobB)) return;
+                const key = `${jobA}->${jobB}`;
+                if (seen.has(key)) return;
+                seen.add(key);
+                visibleEdges.push({
+                  source: jobA,
+                  target: jobB,
+                  type: 'DEPENDS_ON_JOB',
+                  crossSystem: true,
+                });
+              });
+            });
+          });
+        });
+      }
+
+      // 第三层：只看跨系统边（A 系统作业 → 其他系统作业）
+      if (onlyCross) {
+        visibleEdges = visibleEdges.filter((e) => {
+          if (e.crossSystem) return true;
+          const sp = projectOfNode(nodeById.get(e.source));
+          const tp = projectOfNode(nodeById.get(e.target));
+          return !!sp && !!tp && sp !== tp;
+        });
+        // 只保留还连着跨系统边的节点（目标作业保留），否则会剩一堆孤立点
+        const linked = new Set();
+        visibleEdges.forEach((e) => {
+          linked.add(e.source);
+          linked.add(e.target);
+        });
+        visibleNodes = visibleNodes.filter((n) => linked.has(n.id) || n.id === targetJobName);
+      }
+
+      setGraphMeta({
+        nodes: visibleNodes.length,
+        edges: visibleEdges.length,
+        files: totalFiles,
+        filesHidden: !showFiles,
+        hasCross: visibleEdges.some((e) => e.crossSystem),
       });
 
+      // 筛选把节点全过滤掉时不要初始化空图（dagre 对空图不友好）
+      if (visibleNodes.length === 0) {
+        return;
+      }
+
+      // 泳道：每个子系统一个父节点（cytoscape compound），dagre 会把它们排成独立的框
+      const groupProjects = new Set();
+      if (swimlane) {
+        visibleNodes.forEach((n) => {
+          const p = projectOfNode(n);
+          if (p) groupProjects.add(p);
+        });
+      }
+      const groupNodes = Array.from(groupProjects).map((p) => ({
+        data: { id: `grp:${p}`, label: p, type: 'group', project: p },
+      }));
+
       const elements = [
-        ...filteredGraphData.nodes.map(node => ({
-          data: {
-            id: node.id,
-            label: node.type === 'file' ? (node.label || node.id) : node.label,
-            type: node.type,
-            properties: node.properties,
-            fileProperties: node.fileProperties,
-          }
-        })),
-        ...filteredGraphData.edges.map(edge => ({
+        ...groupNodes,
+        ...visibleNodes.map((node) => {
+          const project = projectOfNode(node);
+          const parent = swimlane && project ? `grp:${project}` : undefined;
+          return {
+            data: {
+              id: node.id,
+              label: shortLabel(node.type === 'file' ? (node.label || node.id) : node.label),
+              fullLabel: node.type === 'file' ? (node.label || node.id) : node.label,
+              type: node.type,
+              project: project || '',
+              isTarget: node.id === targetJobName,
+              properties: node.properties,
+              fileProperties: node.fileProperties,
+              outputFiles: node.outputFiles || [],
+              inputFiles: node.inputFiles || [],
+              ...(parent ? { parent } : {}),
+            },
+          };
+        }),
+        ...visibleEdges.map((edge) => ({
           data: {
             source: edge.source,
             target: edge.target,
             type: edge.type,
             sourceFile: edge.sourceFile,
             receivedFile: edge.receivedFile,
-          }
-        }))
+            crossSystem: !!edge.crossSystem,
+          },
+        })),
       ];
+
+      const layoutOptions = dagreReady
+        ? {
+            name: 'dagre',
+            rankDir: 'LR',
+            nodeSep: swimlane ? 24 : 42,
+            rankSep: swimlane ? 180 : 120,
+            edgeSep: 14,
+            animate: visibleNodes.length <= 200,
+            animationDuration: 300,
+            fit: true,
+            padding: 40,
+          }
+        : {
+            name: 'breadthfirst',
+            directed: true,
+            spacingFactor: 1.4,
+            animate: visibleNodes.length <= 200,
+            animationDuration: 300,
+            fit: true,
+            padding: 40,
+          };
+      layoutOptionsRef.current = layoutOptions;
 
       cyRef.current = cytoscape({
         container: cyContainerRef.current,
@@ -301,13 +477,14 @@ function JobTrace({ pendingTrace, onConsumed }) {
               'text-valign': 'center',
               'text-halign': 'center',
               'color': '#fff',
-              'font-size': '10px',
+              'font-size': '11px',
               'shape': 'roundrectangle',
               'width': 'label',
               'height': 'label',
               'padding': '10px',
-              'text-wrap': 'ellipsis',
-              'text-max-width': '120px',
+              'text-wrap': 'wrap',
+              'text-max-width': '170px',
+              'text-overflow-wrap': 'anywhere',
             }
           },
           {
@@ -323,10 +500,42 @@ function JobTrace({ pendingTrace, onConsumed }) {
               'width': 'label',
               'height': 'label',
               'padding': '6px',
-              'text-wrap': 'ellipsis',
-              'text-max-width': '100px',
+              'text-wrap': 'wrap',
+              'text-max-width': '120px',
             }
           },
+          // 子系统配色（作业节点）
+          ...Object.entries(PROJECT_COLORS).map(([proj, color]) => ({
+            selector: `node[type="job"][project = "${proj}"]`,
+            style: { 'background-color': color },
+          })),
+          // 泳道容器（compound 父节点）
+          {
+            selector: 'node[type="group"]',
+            style: {
+              'background-color': '#ffffff',
+              'background-opacity': 0.5,
+              'border-width': 1.5,
+              'border-style': 'dashed',
+              'border-color': '#CBD5E1',
+              'label': 'data(label)',
+              'text-valign': 'top',
+              'text-halign': 'left',
+              'text-margin-x': '2px',
+              'text-margin-y': '3px',
+              'font-size': '13px',
+              'font-weight': 700,
+              'color': '#64748B',
+              'text-background-color': '#ffffff',
+              'text-background-opacity': 0.95,
+              'text-background-padding': '2px',
+              'padding': '22px',
+            },
+          },
+          ...Object.entries(PROJECT_COLORS).map(([proj, color]) => ({
+            selector: `node[type="group"][project = "${proj}"]`,
+            style: { 'border-color': color, 'color': color },
+          })),
           {
             selector: 'edge[type="DEPENDS_ON_JOB"]',
             style: {
@@ -335,6 +544,23 @@ function JobTrace({ pendingTrace, onConsumed }) {
               'target-arrow-color': '#94A3B8',
               'target-arrow-shape': 'triangle',
               'curve-style': 'bezier',
+            }
+          },
+          {
+            selector: 'edge[?crossSystem]',
+            style: {
+              'width': 2,
+              'line-color': '#EF4444',
+              'target-arrow-color': '#EF4444',
+              'target-arrow-shape': 'triangle',
+              'curve-style': 'bezier',
+              'line-style': 'dashed',
+              'label': '跨系统',
+              'font-size': '8px',
+              'color': '#EF4444',
+              'text-background-color': '#fff',
+              'text-background-opacity': 0.85,
+              'text-background-padding': '1px',
             }
           },
           {
@@ -378,15 +604,46 @@ function JobTrace({ pendingTrace, onConsumed }) {
             }
           }
         ],
-        layout: {
-          name: 'cose',
-          animate: true,
-          animationDuration: 1000,
-          nodeOverlap: 20,
-          idealEdgeLength: 100,
-          nodeRepulsion: 400000
-        }
+        layout: layoutOptions,
       });
+
+      // 目标作业描红框，一眼能找到自己在哪
+      cyRef.current
+        .style()
+        .selector('node[?isTarget]')
+        .style({ 'border-width': 3, 'border-color': '#DC2626', 'border-opacity': 1 })
+        .selector('node.dim')
+        // 注意：这里不能用整体 opacity —— cytoscape 在 compound 子节点上
+        // 会因为半透明渲染把 label 一起吃掉（表现为"点了之后名字全没了"）
+        .style({ 'background-opacity': 0.12, 'border-opacity': 0.12, 'text-opacity': 0.12 })
+        .selector('edge.dim')
+        .style({ opacity: 0.08 })
+        .selector('node.focus')
+        .style({ 'border-width': 2, 'border-color': '#1D4ED8', 'border-opacity': 1 })
+        .update();
+
+      // 点节点 = 只看它的上下游影响面；点空白恢复全图
+      cyRef.current.on('tap', 'node', (event) => {
+        const node = event.target;
+        if (node.data('type') === 'group') return;
+        const cy = cyRef.current;
+        // 只看它的直接上下游（节点 + 相连的边），其余淡化——比"整条连通分量"更适合排障
+        const keep = node.closedNeighborhood();
+        cy.elements().addClass('dim').removeClass('focus');
+        keep.removeClass('dim');
+        node.addClass('focus');
+        cy.animate({ fit: { eles: keep, padding: 80 }, duration: 260 });
+      });
+
+      cyRef.current.on('tap', (event) => {
+        const cy = cyRef.current;
+        if (!cy || event.target !== cy) return;
+        cy.elements().removeClass('dim').removeClass('focus');
+        cy.animate({ fit: { padding: 40 }, duration: 260 });
+      });
+
+      // 只读调试句柄：现场排查渲染问题用，不涉及任何写操作
+      window.__nebulaCy = cyRef.current;
 
       let cyTooltipEl = null;
 
@@ -404,30 +661,42 @@ function JobTrace({ pendingTrace, onConsumed }) {
 
         if (nodeData.type === 'job' && nodeData.properties) {
           const p = nodeData.properties;
-          html = `<div class="cy-tooltip"><div class="cy-tooltip-title">作业信息</div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">作业名称</span><span>${p.jobName || '-'}</span></div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">子系统</span><span>${p.projectName || '-'}</span></div>`;
-          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">脚本名称</span><span>${p.scriptName || '-'}</span></div>`;
-          // 关联文件信息
           const outputFiles = nodeData.outputFiles || [];
           const inputFiles = nodeData.inputFiles || [];
+          // 完全没有文件关系 vs 只是这一侧没有，提示要能区分
+          const emptyText = outputFiles.length + inputFiles.length > 0 ? '无' : '未导入文件关系';
+          html = `<div class="cy-tooltip"><div class="cy-tooltip-title">作业信息</div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">作业名称</span><span>${p.jobName || '-'}</span></div>`;
+          if (p.jobNameCn) {
+            html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">中文名称</span><span class="cy-tooltip-cn">${p.jobNameCn}</span></div>`;
+          }
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">子系统</span><span>${p.projectName || '-'}</span></div>`;
+          html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">脚本名称</span><span>${p.scriptName || '-'}</span></div>`;
+          // 关联文件：始终展示，没有就说清楚，而不是这块直接消失
+          html += `<div class="cy-tooltip-section"><span class="cy-tooltip-label">输出文件${outputFiles.length ? ` · ${outputFiles.length}` : ''}</span></div>`;
           if (outputFiles.length > 0) {
-            html += `<div class="cy-tooltip-section"><span class="cy-tooltip-label">输出文件</span></div>`;
             outputFiles.forEach(f => {
               html += `<div class="cy-tooltip-row cy-tooltip-file"><span>${f}</span></div>`;
             });
+          } else {
+            html += `<div class="cy-tooltip-row cy-tooltip-file cy-tooltip-none">${emptyText}</div>`;
           }
+          html += `<div class="cy-tooltip-section"><span class="cy-tooltip-label">输入文件${inputFiles.length ? ` · ${inputFiles.length}` : ''}</span></div>`;
           if (inputFiles.length > 0) {
-            html += `<div class="cy-tooltip-section"><span class="cy-tooltip-label">输入文件</span></div>`;
             inputFiles.forEach(f => {
               html += `<div class="cy-tooltip-row cy-tooltip-file"><span>${f}</span></div>`;
             });
+          } else {
+            html += `<div class="cy-tooltip-row cy-tooltip-file cy-tooltip-none">${emptyText}</div>`;
           }
           html += `</div>`;
         } else if (nodeData.type === 'file') {
           const fp = nodeData.fileProperties || {};
           html = `<div class="cy-tooltip"><div class="cy-tooltip-title">文件信息</div>`;
           html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件名称</span><span>${fp.fileName || nodeData.label || '-'}</span></div>`;
+          if (fp.fileNameCn) {
+            html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">中文名称</span><span class="cy-tooltip-cn">${fp.fileNameCn}</span></div>`;
+          }
           if (fp.fileType) html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件类型</span><span>${fp.fileType}</span></div>`;
           if (fp.fileCategory) html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">文件分类</span><span>${fp.fileCategory}</span></div>`;
           if (fp.projectName) html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">子系统</span><span>${fp.projectName}</span></div>`;
@@ -514,7 +783,54 @@ function JobTrace({ pendingTrace, onConsumed }) {
         removeCyTooltip();
       };
     }
+  }, [filteredGraphData, showFiles, selectedProjects, onlyCross, swimlane]);
+
+  // 当前图里出现的子系统（含作业/文件计数），用于顶部筛选 chips
+  const subsystems = useMemo(() => {
+    if (!filteredGraphData) return [];
+    const map = new Map();
+    (filteredGraphData.nodes || []).forEach((n) => {
+      const name = projectOfNode(n) || '未知';
+      const entry = map.get(name) || { name, jobs: 0, files: 0 };
+      if (n.type === 'job') entry.jobs += 1;
+      else entry.files += 1;
+      map.set(name, entry);
+    });
+    return Array.from(map.values()).sort(
+      (a, b) => b.jobs - a.jobs || a.name.localeCompare(b.name)
+    );
   }, [filteredGraphData]);
+
+  // 新的一次查询/溯源进来时，清掉上一次的筛选
+  useEffect(() => {
+    setSelectedProjects(null);
+    setOnlyCross(false);
+  }, [result]);
+
+  const toggleProject = (name) => {
+    const all = subsystems.map((s) => s.name);
+    setSelectedProjects((prev) => {
+      const cur = new Set(prev === null ? all : prev);
+      if (cur.has(name)) cur.delete(name);
+      else cur.add(name);
+      // 全选等同于不筛选
+      if (cur.size === all.length) return null;
+      return Array.from(cur);
+    });
+  };
+
+  // ---------------- 画布操作 ----------------
+  const fitGraph = () => {
+    const cy = cyRef.current;
+    if (cy) cy.animate({ fit: { padding: 40 }, duration: 250 });
+  };
+
+  const relayoutGraph = () => {
+    const cy = cyRef.current;
+    if (!cy || !layoutOptionsRef.current) return;
+    cy.elements().removeClass('dim').removeClass('focus');
+    cy.layout(layoutOptionsRef.current).run();
+  };
 
   // 有历史异常处置记录的作业集合（用于在链路节点上打标）
   const errorJobSet = new Set((result?.errorSolutions || []).map((r) => r.jobName));
@@ -849,17 +1165,108 @@ function JobTrace({ pendingTrace, onConsumed }) {
       {filteredGraphData && (
         <div className="graph-card">
           <div className="graph-header">
-            <h3>拓扑图 - 节点: {filteredGraphData.nodes.length}, 边: {filteredGraphData.edges.length}</h3>
-            <div className="graph-legend">
-              <span className="legend-item"><span className="legend-dot job-dot"></span>作业</span>
-              <span className="legend-item"><span className="legend-dot" style={{backgroundColor: '#F59E0B', display: 'inline-block', width: '10px', height: '10px', borderRadius: '2px'}}></span>文件</span>
-              <span className="legend-item"><span className="legend-line dep-line"></span>内部依赖</span>
-              <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '2px', backgroundColor: '#F59E0B', verticalAlign: 'middle', borderTop: '2px dashed #F59E0B', height: '0'}}></span>输出文件</span>
-              <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '2px', backgroundColor: '#10B981', verticalAlign: 'middle', borderTop: '2px dashed #10B981', height: '0'}}></span>输入文件</span>
-              <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '2px', backgroundColor: '#EF4444', verticalAlign: 'middle'}}></span>跨系统传递</span>
+            <h3>
+              拓扑图 - 节点: {graphMeta ? graphMeta.nodes : filteredGraphData.nodes.length}, 边:{' '}
+              {graphMeta ? graphMeta.edges : filteredGraphData.edges.length}
+              {graphMeta?.filesHidden && graphMeta.files > 0 && (
+                <span className="graph-hidden-note">（已隐藏 {graphMeta.files} 个文件节点）</span>
+              )}
+            </h3>
+            <div className="graph-toolbar">
+              <label className="graph-toggle">
+                <input
+                  type="checkbox"
+                  checked={swimlane}
+                  onChange={(e) => setSwimlane(e.target.checked)}
+                />
+                系统泳道
+              </label>
+              <label className="graph-toggle">
+                <input
+                  type="checkbox"
+                  checked={showFiles}
+                  onChange={(e) => setShowFiles(e.target.checked)}
+                />
+                显示文件节点
+              </label>
+              <button type="button" onClick={fitGraph}>适应画布</button>
+              <button type="button" onClick={relayoutGraph}>重新布局</button>
             </div>
           </div>
-          <div ref={cyContainerRef} className="cy-container" />
+
+          {subsystems.length > 1 && (
+            <div className="graph-filters">
+              <span className="gf-label">子系统</span>
+              {subsystems.map((s) => {
+                const active = selectedProjects === null || selectedProjects.includes(s.name);
+                return (
+                  <button
+                    key={s.name}
+                    type="button"
+                    className={`gf-chip${active ? ' on' : ''}`}
+                    onClick={() => toggleProject(s.name)}
+                    title={`${s.jobs} 个作业${s.files ? ` / ${s.files} 个文件` : ''}`}
+                  >
+                    <span className="gf-dot" style={{ backgroundColor: colorOfProject(s.name) }} />
+                    {s.name}
+                    <em>{s.jobs}</em>
+                  </button>
+                );
+              })}
+              {selectedProjects !== null && (
+                <button type="button" className="gf-reset" onClick={() => setSelectedProjects(null)}>
+                  显示全部
+                </button>
+              )}
+              <label className="graph-toggle gf-cross">
+                <input
+                  type="checkbox"
+                  checked={onlyCross}
+                  onChange={(e) => setOnlyCross(e.target.checked)}
+                />
+                只看跨系统边
+              </label>
+            </div>
+          )}
+
+          <div className="graph-legend">
+            <span className="legend-item"><span className="legend-dot job-dot"></span>作业</span>
+            {showFiles && (
+              <span className="legend-item"><span className="legend-dot" style={{backgroundColor: '#F59E0B', display: 'inline-block', width: '10px', height: '10px', borderRadius: '2px'}}></span>文件</span>
+            )}
+            <span className="legend-item"><span className="legend-line dep-line"></span>内部依赖</span>
+            {!showFiles && graphMeta?.hasCross && (
+              <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '0', borderTop: '2px dashed #EF4444', verticalAlign: 'middle'}}></span>跨系统依赖</span>
+            )}
+            {showFiles && (
+              <>
+                <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '0', backgroundColor: '#F59E0B', verticalAlign: 'middle', borderTop: '2px dashed #F59E0B'}}></span>输出文件</span>
+                <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '0', backgroundColor: '#10B981', verticalAlign: 'middle', borderTop: '2px dashed #10B981'}}></span>输入文件</span>
+                <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '2px', backgroundColor: '#EF4444', verticalAlign: 'middle'}}></span>跨系统传递</span>
+              </>
+            )}
+            <span className="legend-item legend-hint">点击节点只看直接上下游 · 点空白恢复</span>
+          </div>
+
+          {graphMeta && graphMeta.nodes > 150 && (
+            <div className="graph-warn">
+              当前 {graphMeta.nodes} 个节点，连线会比较密。建议把上游/下游深度改成 3 再查一次，或只关注某个节点的影响面。
+            </div>
+          )}
+
+          {graphMeta && graphMeta.nodes > 0 && graphMeta.edges === 0 && onlyCross && (
+            <div className="graph-empty">当前筛选下没有跨系统边：把上下游涉及的子系统也选上试试</div>
+          )}
+
+          {graphMeta && graphMeta.nodes === 0 && (
+            <div className="graph-empty">当前筛选下没有节点：放宽子系统筛选，或把上下游深度调大一点</div>
+          )}
+
+          <div
+            ref={cyContainerRef}
+            className="cy-container"
+            style={{ display: graphMeta && graphMeta.nodes === 0 ? 'none' : 'block' }}
+          />
         </div>
       )}
 

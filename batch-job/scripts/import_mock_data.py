@@ -111,6 +111,7 @@ class MockDataImporter:
                     
                     all_jobs.append({
                         'job_name': job_name,
+                        'job_name_cn': row.get('中文名称', ''),
                         'project_name': project_name,
                         'script_name': script_name,
                         'script_id': script_id,
@@ -192,6 +193,15 @@ class MockDataImporter:
         csv_files = self._find_csv_files('cross_jobs')
         if not csv_files:
             print("cross_jobs 子目录中没有 CSV 文件")
+            return
+
+        # 校验 CSV 是否有数据行，空数据时明确告警（不阻塞导入）
+        total_rows = 0
+        for file_path in csv_files:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                total_rows += sum(1 for _ in csv.DictReader(f))
+        if total_rows == 0:
+            print("[警告] cross_jobs 数据为空：链路溯源将无跨系统依赖数据")
             return
         
         # 从DB查询已有的边关系，建立双向映射
@@ -322,6 +332,7 @@ class MockDataImporter:
                         unique_files.add(file_name)
                         file_list.append({
                             'file_name': file_name,
+                            'file_name_cn': row.get('中文名称', ''),
                             'file_type': file_type,
                             'file_category': file_category,
                             'description': description,
@@ -335,7 +346,7 @@ class MockDataImporter:
                     })
         
         if not file_list and not edge_list:
-            print("没有文件数据")
+            print("[警告] files 数据为空：作业检索/链路溯源将无文件关联数据")
             return
         
         def build_file_query(item):
