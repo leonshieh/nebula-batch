@@ -115,3 +115,4 @@ nebula-batch-job/data/*/
 
 # docker
 .docker-cfg
+nebula-images.tar

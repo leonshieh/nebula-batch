@@ -20,6 +20,13 @@ nebula:
   space: batch_job_space
   connection-pool-size: 30
 
+# 链路「异常统计」数据来源（job_error）
+#   source: nebula | sqlite | both（默认 both：图库 + 本地 sqlite 合并，按 VID 去重）
+#   db:     sqlite 文件路径（容器内默认 /app/data/job_error.sqlite，由 compose 挂载）
+job_error:
+  source: ${JOB_ERROR_SOURCE:both}
+  db: ${JOB_ERROR_DB:/app/data/job_error.sqlite}
+
 # AI 助手（OpenAI 兼容协议：DeepSeek / 通义 compatible-mode / OpenAI / vLLM 均可）
 ai:
   enabled: ${AI_ENABLED:true}

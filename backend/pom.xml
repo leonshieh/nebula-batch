@@ -39,6 +39,13 @@
             <version>${nebula-java.version}</version>
         </dependency>
 
+        <!-- 链路异常统计：从本地 sqlite 读取 job_error 数据（job_error -> sqlite 迁移） -->
+        <dependency>
+            <groupId>org.xerial</groupId>
+            <artifactId>sqlite-jdbc</artifactId>
+            <version>3.45.3.0</version>
+        </dependency>
+
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
