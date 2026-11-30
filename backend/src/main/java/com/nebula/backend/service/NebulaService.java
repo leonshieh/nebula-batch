@@ -357,8 +357,9 @@ public class NebulaService {
             } else {
                 log.warn("批量获取邻居失败: direction={}, error={}", direction, rs.getErrorMessage());
             }
-        } catch (IOErrorException e) {
-            log.error("批量获取邻居IO异常: direction={}, error={}", direction, e.getMessage());
+        } catch (Exception e) {
+            // 邻居查询失败时降级为空邻接表，不中断链路检索
+            log.warn("批量获取邻居失败（降级为空）: direction={}, error={}", direction, e.getMessage());
         }
 
         return result;
@@ -1017,8 +1018,9 @@ public class NebulaService {
                     }
                 }
             }
-        } catch (IOErrorException e) {
-            log.error("查询作业文件关系IO异常: {}", e.getMessage());
+        } catch (Exception e) {
+            // 文件关联查询失败（如 schema 缺失、查询异常）时降级为空，不中断检索/溯源
+            log.warn("查询作业文件关系失败（降级为空）: {}", e.getMessage());
         }
     }
 
@@ -1056,8 +1058,9 @@ public class NebulaService {
                     }
                 }
             }
-        } catch (IOErrorException e) {
-            log.error("批量获取文件信息IO异常: {}", e.getMessage());
+        } catch (Exception e) {
+            // 文件属性查询失败时降级为空，不中断检索/溯源
+            log.warn("批量获取文件信息失败（降级为空）: {}", e.getMessage());
         }
         return result;
     }
@@ -1107,8 +1110,9 @@ public class NebulaService {
                     }
                 }
             }
-        } catch (IOErrorException e) {
-            log.error("批量查询图边IO异常: {}", e.getMessage());
+        } catch (Exception e) {
+            // 依赖边查询失败时降级为空，不中断检索/溯源
+            log.warn("批量查询图边失败（降级为空）: {}", e.getMessage());
         }
 
         return edges;

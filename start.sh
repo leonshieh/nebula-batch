@@ -4,6 +4,18 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
+# Docker buildx writes builder state under $DOCKER_CONFIG (~/.docker by default).
+# If that dir is read-only (e.g. /home mounted ro), fall back to a writable
+# project-local dir, otherwise `docker compose build` fails with
+# "failed to update builder last activity time: ... read-only file system".
+DOCKER_CFG="${DOCKER_CONFIG:-$HOME/.docker}"
+if ! ( mkdir -p "$DOCKER_CFG" 2>/dev/null && : > "$DOCKER_CFG/.wtest" 2>/dev/null ); then
+  export DOCKER_CONFIG="$PWD/.docker-cfg"
+  mkdir -p "$DOCKER_CONFIG"
+  echo "[env] ~/.docker not writable, using DOCKER_CONFIG=$DOCKER_CONFIG"
+fi
+rm -f "$DOCKER_CFG/.wtest" 2>/dev/null || true
+
 REINIT=0
 SKIP_BUILD=0
 for arg in "$@"; do

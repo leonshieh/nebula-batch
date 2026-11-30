@@ -1,6 +1,6 @@
 # ============================================================================
 # Nebula 批量作业管理系统 —— 部署栈
-#   应用：backend（Spring Boot 8080） + frontend（Nginx 8083）
+#   应用：backend（Spring Boot 容器 8080，宿主 ${API_PORT}） + frontend（Nginx 8083）
 #   工具：importer（一次性数据初始化，profile=init）
 #   图库：NebulaGraph 为外部已部署集群，通过根目录 nebula.yaml 连接，
 #         不再由本 compose 编排 metad/storaged/graphd。
@@ -34,8 +34,6 @@ services:
     build:
       context: ./frontend
       args:
-        HTTP_PROXY: ${HTTP_PROXY:-}
-        HTTPS_PROXY: ${HTTPS_PROXY:-}
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
     image: nebula-frontend:1.0.0
     container_name: nb-frontend

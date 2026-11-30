@@ -3,6 +3,7 @@
   { "key": "fileSearch", "label": "文件检索", "visible": true },
   { "key": "trace", "label": "链路溯源", "visible": true },
   { "key": "errors", "label": "异常统计", "visible": true },
+  { "key": "maintenance", "label": "链路维护", "visible": true },
   { "key": "ai", "label": "AI 助手", "visible": true },
   { "key": "topology", "label": "子系统拓扑", "visible": false }
 ]

@@ -854,8 +854,8 @@ function JobTrace({ pendingTrace, onConsumed }) {
               <span className="legend-item"><span className="legend-dot job-dot"></span>作业</span>
               <span className="legend-item"><span className="legend-dot" style={{backgroundColor: '#F59E0B', display: 'inline-block', width: '10px', height: '10px', borderRadius: '2px'}}></span>文件</span>
               <span className="legend-item"><span className="legend-line dep-line"></span>内部依赖</span>
-              <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '2px', backgroundColor: '#F59E0B', verticalAlign: 'middle', borderTop: '2px dashed #F59E0B', height: '0'}}></span>输出文件</span>
-              <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '2px', backgroundColor: '#10B981', verticalAlign: 'middle', borderTop: '2px dashed #10B981', height: '0'}}></span>输入文件</span>
+              <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '0', backgroundColor: '#F59E0B', verticalAlign: 'middle', borderTop: '2px dashed #F59E0B'}}></span>输出文件</span>
+              <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '0', backgroundColor: '#10B981', verticalAlign: 'middle', borderTop: '2px dashed #10B981'}}></span>输入文件</span>
               <span className="legend-item"><span style={{display: 'inline-block', width: '20px', height: '2px', backgroundColor: '#EF4444', verticalAlign: 'middle'}}></span>跨系统传递</span>
             </div>
           </div>

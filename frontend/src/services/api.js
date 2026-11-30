@@ -89,6 +89,79 @@ export const batchJobApi = {
     });
     return response;
   },
+
+  // ---------------- 链路维护（节点 / 路径 CRUD） ----------------
+  maintenanceSchema: async () => {
+    const response = await api.get('/maintenance/schema');
+    return response.data;
+  },
+
+  listNodes: async (params) => {
+    const response = await api.get('/maintenance/nodes', { params });
+    return response.data;
+  },
+
+  getNode: async (type, vid) => {
+    const response = await api.get(`/maintenance/nodes/${type}/${encodeURIComponent(vid)}`);
+    return response.data;
+  },
+
+  createNode: async (data) => {
+    const response = await api.post('/maintenance/nodes', data);
+    return response.data;
+  },
+
+  updateNode: async (type, vid, properties) => {
+    const response = await api.put(`/maintenance/nodes/${type}/${encodeURIComponent(vid)}`, properties);
+    return response.data;
+  },
+
+  deleteNode: async (type, vid) => {
+    const response = await api.delete(`/maintenance/nodes/${type}/${encodeURIComponent(vid)}`);
+    return response.data;
+  },
+
+  nodeImpact: async (type, vid) => {
+    const response = await api.get(`/maintenance/nodes/${type}/${encodeURIComponent(vid)}/impact`);
+    return response.data;
+  },
+
+  nodeOptions: async (params) => {
+    const response = await api.get('/maintenance/nodes/options', { params });
+    return response.data;
+  },
+
+  listEdges: async (params) => {
+    const response = await api.get('/maintenance/edges', { params });
+    return response.data;
+  },
+
+  getEdge: async (type, source, target) => {
+    const response = await api.get(
+      `/maintenance/edges/${type}/${encodeURIComponent(source)}/${encodeURIComponent(target)}`
+    );
+    return response.data;
+  },
+
+  createEdge: async (data) => {
+    const response = await api.post('/maintenance/edges', data);
+    return response.data;
+  },
+
+  updateEdge: async (type, source, target, properties) => {
+    const response = await api.put(
+      `/maintenance/edges/${type}/${encodeURIComponent(source)}/${encodeURIComponent(target)}`,
+      properties
+    );
+    return response.data;
+  },
+
+  deleteEdge: async (type, source, target) => {
+    const response = await api.delete(
+      `/maintenance/edges/${type}/${encodeURIComponent(source)}/${encodeURIComponent(target)}`
+    );
+    return response.data;
+  },
 };
 
 export default api;
