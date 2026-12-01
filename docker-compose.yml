@@ -54,7 +54,8 @@ services:
     depends_on:
       - backend
     ports:
-      - "8083:80"
+      # 前端端口：改 .env 的 WEB_PORT 即可（默认 8083，避免占用 80）
+      - "${WEB_PORT:-8083}:80"
 
   # ---------------- SQLite 异常统计库（安装/初始化，一次性执行） ----------------
   # sqlite 为嵌入式数据库：importer 镜像内 Python 已内置 sqlite3（无需系统单独安装），
