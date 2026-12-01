@@ -5,6 +5,7 @@ import FileSearch from './components/FileSearch';
 import SubsystemTopology from './components/SubsystemTopology';
 import AiChat from './components/AiChat';
 import ErrorStats from './components/ErrorStats';
+import Maintenance from './components/Maintenance';
 import tabConfig from './config/tabs.json';
 import './App.css';
 
@@ -36,6 +37,11 @@ const ICON_PATHS = {
       <path d="M12 3.5 21 19H3z" />
       <path d="M12 9.5v4.5" />
       <circle cx="12" cy="16.6" r="0.9" fill="currentColor" stroke="none" />
+    </>
+  ),
+  maintenance: (
+    <>
+      <path d="M14.7 6.3a4 4 0 0 0-5.2 5.2L4 17v3h3l5.5-5.5a4 4 0 0 0 5.2-5.2l-2.3 2.3-2.1-2.1z" />
     </>
   ),
   ai: (
@@ -79,6 +85,7 @@ const TAB_HINTS = {
   fileSearch: '按文件名与分类检索数据文件，并查看文件关联的上下游作业',
   trace: '沿依赖边枚举上下游链路，生成拓扑图，可让 AI 解读影响面',
   errors: '历史异常处置记录聚合：报错趋势、高频错误类型与处置方案',
+  maintenance: '维护链路节点与路径（关系），支持增删改查与删除影响预览',
   ai: '用自然语言提问，模型调用只读工具查询图库后作答',
   topology: '单个子系统的全局作业拓扑',
 };
