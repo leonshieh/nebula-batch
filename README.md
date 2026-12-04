@@ -8,6 +8,7 @@
 > 2. **补齐部署栈**：`docker-compose.yml` 现在包含 NebulaGraph（metad/storaged/graphd）+ 后端 + 前端 + 一次性数据导入 `importer`，两条命令起全栈；
 > 3. **功能与界面**：新增 AI 助手、异常统计页签，导航改为左侧栏，且切换页签时保留输入与查询结果。
 >
+> **内网 / 离线部署**：[DEPLOY-INTRANET.md](DEPLOY-INTRANET.md) —— 打包机导出镜像，内网 `docker load` 一键起。
 > **Linux 服务器部署（推荐）**：[DEPLOY-LINUX.md](DEPLOY-LINUX.md) —— Docker Compose 全流程，含端口、数据目录、初始化与排错。
 > 其它：一键部署历史说明 [README-部署.md](README-部署.md)；macOS 本机实测 [DEPLOY-NOTES-macos-arm64.md](DEPLOY-NOTES-macos-arm64.md)；后台管理 [后台管理使用说明.md](后台管理使用说明.md)。
 

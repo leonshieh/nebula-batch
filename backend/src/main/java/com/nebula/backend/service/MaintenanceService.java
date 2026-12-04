@@ -47,7 +47,8 @@ public class MaintenanceService {
     private static final Map<String, String> EDGE_DST_TYPE = new LinkedHashMap<>();
 
     static {
-        NODE_PROPS.put("job", List.of("job_name", "job_name_cn", "project_name", "script_name", "script_id"));
+        NODE_PROPS.put("job", List.of("job_name", "job_name_cn", "main_job_name", "is_first_node",
+                "alert_contact", "report_date", "project_name", "script_name", "script_id"));
         NODE_PROPS.put("project", List.of("project_name", "application_system", "created_at"));
         NODE_PROPS.put("file", List.of("file_name", "file_name_cn", "file_type", "file_category", "description", "project_name"));
 
@@ -255,7 +256,7 @@ public class MaintenanceService {
         for (String prop : props) {
             String v = p.getOrDefault(prop, "");
             if (prop.equals("created_at") && (v == null || v.isEmpty())) {
-                v = "date(\"" + LocalDateTime.now().format(TS_FMT) + "\")";
+                v = "timestamp(\"" + LocalDateTime.now().format(TS_FMT) + "\")";
             } else {
                 v = "\"" + esc(v) + "\"";
             }
@@ -292,7 +293,7 @@ public class MaintenanceService {
             if (properties.containsKey(prop)) {
                 String v = properties.get(prop);
                 if (prop.equals("created_at") && (v == null || v.isEmpty())) {
-                    v = "date(\"" + LocalDateTime.now().format(TS_FMT) + "\")";
+                    v = "timestamp(\"" + LocalDateTime.now().format(TS_FMT) + "\")";
                 } else {
                     v = "\"" + esc(v) + "\"";
                 }
@@ -542,7 +543,7 @@ public class MaintenanceService {
         for (String prop : props) {
             String v = p.getOrDefault(prop, "");
             if (prop.equals("created_at") && (v == null || v.isEmpty())) {
-                v = "date(\"" + LocalDateTime.now().format(TS_FMT) + "\")";
+                v = "timestamp(\"" + LocalDateTime.now().format(TS_FMT) + "\")";
             } else {
                 v = "\"" + esc(v) + "\"";
             }
@@ -607,7 +608,7 @@ public class MaintenanceService {
             for (String prop : props) {
                 String v = merged.getOrDefault(prop, "");
                 if (prop.equals("created_at") && (v == null || v.isEmpty())) {
-                    v = "date(\"" + LocalDateTime.now().format(TS_FMT) + "\")";
+                    v = "timestamp(\"" + LocalDateTime.now().format(TS_FMT) + "\")";
                 } else {
                     v = "\"" + esc(v) + "\"";
                 }

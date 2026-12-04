@@ -23,6 +23,7 @@ public class NebulaService {
 
     /** 老库可能没有 *_name_cn 属性；查询失败一次后置 false，之后一直走降级查询 */
     private volatile boolean jobCnAvailable = true;
+    private volatile boolean jobExtAvailable = true;
     private volatile boolean fileCnAvailable = true;
 
     @Autowired
@@ -386,21 +387,16 @@ public class NebulaService {
                     .map(name -> "\"" + name + "\"")
                     .collect(Collectors.joining(", "));
 
-            String query = jobCnAvailable
-                    ? String.format(
-                        "FETCH PROP ON job %s YIELD job.job_name, job.job_name_cn, job.project_name, job.script_name, id(vertex) AS vid",
-                        vertexList)
-                    : String.format(
-                        "FETCH PROP ON job %s YIELD job.job_name, job.project_name, job.script_name, id(vertex) AS vid",
-                        vertexList);
+            String query = String.format("FETCH PROP ON job %s YIELD %s, id(vertex) AS vid",
+                    vertexList, jobYieldFields());
 
             ResultSet rs = session.execute(query);
-            if (!rs.isSucceeded() && jobCnAvailable) {
+            if (!rs.isSucceeded() && (jobCnAvailable || jobExtAvailable)) {
                 jobCnAvailable = false;
-                log.info("job 标签没有 job_name_cn 属性，批量查询降级（中文名不可用）");
-                query = String.format(
-                        "FETCH PROP ON job %s YIELD job.job_name, job.project_name, job.script_name, id(vertex) AS vid",
-                        vertexList);
+                jobExtAvailable = false;
+                log.info("job 标签缺少中文名/扩展属性，批量查询降级");
+                query = String.format("FETCH PROP ON job %s YIELD %s, id(vertex) AS vid",
+                        vertexList, jobYieldFields());
                 rs = session.execute(query);
             }
             if (rs.isSucceeded()) {
@@ -415,6 +411,10 @@ public class NebulaService {
                         cache.put(vid, JobInfo.builder()
                                 .jobName(jobNameProp)
                                 .jobNameCn(jobCnAvailable ? nullIfNull(getStringValue(record, "job.job_name_cn")) : null)
+                                .mainJobName(jobExtAvailable ? nullIfNull(getStringValue(record, "job.main_job_name")) : null)
+                                .isFirstNode(jobExtAvailable ? nullIfNull(getStringValue(record, "job.is_first_node")) : null)
+                                .alertContact(jobExtAvailable ? nullIfNull(getStringValue(record, "job.alert_contact")) : null)
+                                .reportDate(jobExtAvailable ? nullIfNull(getStringValue(record, "job.report_date")) : null)
                                 .projectName(getStringValue(record, "job.project_name"))
                                 .scriptName(getStringValue(record, "job.script_name"))
                                 .build());
@@ -635,21 +635,14 @@ public class NebulaService {
 
     private JobInfo getJobInfo(Session session, String jobName) {
         try {
-            String query = jobCnAvailable
-                    ? String.format(
-                        "FETCH PROP ON job \"%s\" YIELD job.job_name, job.job_name_cn, job.project_name, job.script_name",
-                        jobName)
-                    : String.format(
-                        "FETCH PROP ON job \"%s\" YIELD job.job_name, job.project_name, job.script_name",
-                        jobName);
+            String query = String.format("FETCH PROP ON job \"%s\" YIELD %s", jobName, jobYieldFields());
             ResultSet result = session.execute(query);
-            if (!result.isSucceeded() && jobCnAvailable) {
-                // 老库还没有 job_name_cn 属性：降级一次并记住
+            if (!result.isSucceeded() && (jobCnAvailable || jobExtAvailable)) {
+                // 老库还没有扩展属性：全部降级一次并记住
                 jobCnAvailable = false;
-                log.info("job 标签没有 job_name_cn 属性，查询降级（中文名不可用）");
-                query = String.format(
-                        "FETCH PROP ON job \"%s\" YIELD job.job_name, job.project_name, job.script_name",
-                        jobName);
+                jobExtAvailable = false;
+                log.info("job 标签缺少中文名/扩展属性，查询降级");
+                query = String.format("FETCH PROP ON job \"%s\" YIELD %s", jobName, jobYieldFields());
                 result = session.execute(query);
             }
             if (result.isSucceeded() && result.rowsSize() > 0) {
@@ -661,6 +654,10 @@ public class NebulaService {
                 return JobInfo.builder()
                         .jobName(jobNameProp)
                         .jobNameCn(jobCnAvailable ? nullIfNull(getStringValue(record, "job.job_name_cn")) : null)
+                        .mainJobName(jobExtAvailable ? nullIfNull(getStringValue(record, "job.main_job_name")) : null)
+                        .isFirstNode(jobExtAvailable ? nullIfNull(getStringValue(record, "job.is_first_node")) : null)
+                        .alertContact(jobExtAvailable ? nullIfNull(getStringValue(record, "job.alert_contact")) : null)
+                        .reportDate(jobExtAvailable ? nullIfNull(getStringValue(record, "job.report_date")) : null)
                         .projectName(getStringValue(record, "job.project_name"))
                         .scriptName(getStringValue(record, "job.script_name"))
                         .build();
@@ -684,6 +681,19 @@ public class NebulaService {
         } catch (IOErrorException e) {
             throw new RuntimeException("使用空间失败: " + e.getMessage(), e);
         }
+    }
+
+    /** 按当前可用属性拼 YIELD 子句（老库缺列时自动降级） */
+    private String jobYieldFields() {
+        StringBuilder sb = new StringBuilder("job.job_name");
+        if (jobCnAvailable) {
+            sb.append(", job.job_name_cn");
+        }
+        if (jobExtAvailable) {
+            sb.append(", job.main_job_name, job.is_first_node, job.alert_contact, job.report_date");
+        }
+        sb.append(", job.project_name, job.script_name");
+        return sb.toString();
     }
 
     /** 图库把"空字符串属性"读成字符串 "NULL"，这里统一还原成 null，避免前端显示 NULL */

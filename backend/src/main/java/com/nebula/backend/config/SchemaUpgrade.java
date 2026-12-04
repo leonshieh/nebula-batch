@@ -40,6 +40,8 @@ public class SchemaUpgrade implements ApplicationRunner {
             }
             alter(session, "ALTER TAG job ADD (job_name_cn string)", "job.job_name_cn");
             alter(session, "ALTER TAG file ADD (file_name_cn string)", "file.file_name_cn");
+            alter(session, "ALTER TAG job ADD (main_job_name string, is_first_node string, "
+                    + "alert_contact string, report_date string)", "job 调度表扩展字段");
         } catch (Exception e) {
             log.warn("schema 升级失败（不影响启动，中文名可能不可用）: {}", e.getMessage());
         } finally {

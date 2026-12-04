@@ -111,7 +111,11 @@ class MockDataImporter:
                     
                     all_jobs.append({
                         'job_name': job_name,
-                        'job_name_cn': row.get('中文名称', ''),
+                        'job_name_cn': row.get('中文名称', '') or row.get('作业描述', ''),
+                        'main_job_name': row.get('主作业名', ''),
+                        'is_first_node': row.get('是否首节点', ''),
+                        'alert_contact': row.get('告警联系人', ''),
+                        'report_date': row.get('报表日期', ''),
                         'project_name': project_name,
                         'script_name': script_name,
                         'script_id': script_id,

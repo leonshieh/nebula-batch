@@ -13,6 +13,10 @@ const JOB_COLUMNS = [
   { name: '作业名称', required: true },
   { name: '子系统名称', required: true },
   { name: '中文名称', required: false },
+  { name: '主作业名', required: false },
+  { name: '是否首节点', required: false },
+  { name: '告警联系人', required: false },
+  { name: '报表日期', required: false },
   { name: '脚本名称', required: false },
   { name: '操作步骤序号', required: false },
   { name: '依赖作业', required: false },
@@ -85,7 +89,7 @@ export default function Admin() {
             title="作业与链路"
             description="一个文件里可以同时定义新作业和它的上游依赖，导入后自动补建工程节点与归属边。"
             columns={JOB_COLUMNS}
-            note="依赖作业（上游）用空格分隔多个；上游写在本文件里或图库中已存在都能连上，都没有则跳过该条依赖并在结果里列出。同名作业重复出现时以最后一行为准。"
+            note="兼容调度表表头：作业名 / 作业描述 / 系统编号 / 父作业 / 主作业名 / 是否首节点 / 告警联系人 / 报表日期（后四列只作为作业属性保存，不影响链路）。上游用空格分隔多个；上游写在本文件里或图库中已存在都能连上，都没有则跳过并在结果里列出。同名作业重复出现时以最后一行为准。也可用「作业名称 / 中文名称 / 子系统名称 / 依赖作业」这套列名。"
           />
 
           <CsvImportPanel

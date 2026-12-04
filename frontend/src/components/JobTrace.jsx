@@ -670,8 +670,20 @@ function JobTrace({ pendingTrace, onConsumed }) {
           if (p.jobNameCn) {
             html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">中文名称</span><span class="cy-tooltip-cn">${p.jobNameCn}</span></div>`;
           }
+          if (p.mainJobName) {
+            html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">主作业名</span><span>${p.mainJobName}</span></div>`;
+          }
           html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">子系统</span><span>${p.projectName || '-'}</span></div>`;
+          if (p.isFirstNode) {
+            html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">是否首节点</span><span>${p.isFirstNode}</span></div>`;
+          }
           html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">脚本名称</span><span>${p.scriptName || '-'}</span></div>`;
+          if (p.alertContact) {
+            html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">告警联系人</span><span>${p.alertContact}</span></div>`;
+          }
+          if (p.reportDate) {
+            html += `<div class="cy-tooltip-row"><span class="cy-tooltip-label">报表日期</span><span>${p.reportDate}</span></div>`;
+          }
           // 关联文件：始终展示，没有就说清楚，而不是这块直接消失
           html += `<div class="cy-tooltip-section"><span class="cy-tooltip-label">输出文件${outputFiles.length ? ` · ${outputFiles.length}` : ''}</span></div>`;
           if (outputFiles.length > 0) {

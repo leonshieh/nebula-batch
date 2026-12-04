@@ -6,6 +6,10 @@
 TAG_CREATION_QUERY = '''CREATE TAG IF NOT EXISTS job(
     job_name string,
     job_name_cn string,
+    main_job_name string,
+    is_first_node string,
+    alert_contact string,
+    report_date string,
     project_name string,
     script_name string,
     script_id string
@@ -18,9 +22,11 @@ PROJECT_NAME_INDEX_CREATION_QUERY = 'CREATE TAG INDEX IF NOT EXISTS job_project_
 
 # 节点插入语句模板
 NODE_INSERT_TEMPLATE = '''INSERT VERTEX job(
-    job_name, job_name_cn, project_name, script_name, script_id
+    job_name, job_name_cn, project_name, script_name, script_id,
+    main_job_name, is_first_node, alert_contact, report_date
 ) VALUES "{job_name}":(
-    "{job_name}", "{job_name_cn}", "{project_name}", "{script_name}", "{script_id}"
+    "{job_name}", "{job_name_cn}", "{project_name}", "{script_name}", "{script_id}",
+    "{main_job_name}", "{is_first_node}", "{alert_contact}", "{report_date}"
 )'''
 
 # 验证查询语句

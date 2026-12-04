@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
 import { adminApi } from '../services/api';
 
 const MAX_MB = 20;
@@ -30,6 +31,7 @@ const fmtBytes = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).t
 export default function CsvImportPanel({ type, title, description, columns, note }) {
   const inputRef = useRef(null);
   const [file, setFile] = useState(null);
+  const [originName, setOriginName] = useState('');
   const [dragOver, setDragOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -55,16 +57,19 @@ export default function CsvImportPanel({ type, title, description, columns, note
 
   const reset = () => {
     setFile(null);
+    setOriginName('');
     setPreview(null);
     setCommitted(null);
     setError(null);
     if (inputRef.current) inputRef.current.value = '';
   };
 
-  const pick = (f) => {
+  const pick = async (f) => {
     if (!f) return;
-    if (!/\.csv$/i.test(f.name)) {
-      setError('只支持 .csv 文件（Excel 请另存为 CSV）');
+    const isCsv = /\.csv$/i.test(f.name);
+    const isExcel = /\.(xlsx|xls)$/i.test(f.name);
+    if (!isCsv && !isExcel) {
+      setError('只支持 .csv / .xlsx / .xls');
       return;
     }
     if (f.size > MAX_MB * 1024 * 1024) {
@@ -74,7 +79,37 @@ export default function CsvImportPanel({ type, title, description, columns, note
     setError(null);
     setPreview(null);
     setCommitted(null);
-    setFile(f);
+
+    if (isCsv) {
+      setFile(f);
+      setOriginName('');
+      return;
+    }
+
+    // Excel：读第一个工作表转成 CSV，后端只认 CSV，这里统一格式
+    try {
+      const buf = await f.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const sheetName = wb.SheetNames[0];
+      if (!sheetName) {
+        setError('这个 Excel 里没有工作表');
+        return;
+      }
+      const csv = XLSX.utils.sheet_to_csv(wb.Sheets[sheetName], { blankrows: false });
+      if (!csv.trim()) {
+        setError(`工作表「${sheetName}」是空的`);
+        return;
+      }
+      const csvFile = new File(
+        [csv],
+        f.name.replace(/\.(xlsx|xls)$/i, '.csv'),
+        { type: 'text/csv' }
+      );
+      setFile(csvFile);
+      setOriginName(`${f.name}（读取工作表：${sheetName}）`);
+    } catch (e) {
+      setError(`Excel 解析失败：${e.message || e}`);
+    }
   };
 
   const run = async (dryRun) => {
@@ -140,13 +175,13 @@ export default function CsvImportPanel({ type, title, description, columns, note
         <input
           ref={inputRef}
           type="file"
-          accept=".csv,text/csv"
+          accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           className="admin-file-input"
           onChange={(e) => pick(e.target.files?.[0])}
         />
         {file ? (
           <div className="admin-file">
-            <span className="admin-file-name">{file.name}</span>
+            <span className="admin-file-name">{originName || file.name}</span>
             <span className="admin-file-size">{fmtBytes(file.size)}</span>
             <button
               type="button"
@@ -161,8 +196,8 @@ export default function CsvImportPanel({ type, title, description, columns, note
           </div>
         ) : (
           <div className="admin-drop-hint">
-            <strong>点击选择 CSV</strong>
-            <span>或把文件拖到这里 · 最大 {MAX_MB}MB · 5000 行</span>
+            <strong>点击选择文件</strong>
+            <span>支持 .csv / .xlsx / .xls（Excel 读第一个工作表）· 最大 {MAX_MB}MB · 5000 行</span>
           </div>
         )}
       </div>

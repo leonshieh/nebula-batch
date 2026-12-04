@@ -5,6 +5,9 @@
 
 ---
 
+> 目标机器**不能上网**？先看 [DEPLOY-INTRANET.md](DEPLOY-INTRANET.md)：在能上网的机器上用
+> `scripts/make-offline-bundle.sh` 打出镜像包，内网用 `load-offline.sh` 一键部署。
+
 ## 0. 最短路径（已经装好 Docker 的话）
 
 ```bash

@@ -64,12 +64,22 @@ public class DataImportService {
     public Map<String, Object> importJobs(byte[] content, boolean dryRun) {
         CsvTable table = CsvTable.parse(content);
 
-        int cJob = table.requireColumn("作业名称", "job_name", "jobname", "作业名");
-        int cProject = table.requireColumn("子系统名称", "工程名称", "project_name", "projectname", "子系统");
-        int cScript = table.findColumn("脚本名称", "script_name", "scriptname");
-        int cJobCn = table.findColumn("中文名称", "中文名", "作业中文名", "job_name_cn", "name_cn");
-        int cScriptId = table.findColumn("操作步骤序号", "script_id", "scriptid", "序号");
-        int cUpstream = table.findColumn("依赖作业", "上游作业", "upstream_job", "upstream", "上游");
+        // 既支持本项目自己的列名，也支持「批量调度表」那种写法：
+        //   作业名 / 作业描述 / 系统编号 / 父作业
+        int cJob = table.requireColumn("作业名称", "作业名", "job_name", "jobname", "作业代码");
+        int cProject = table.requireColumn("子系统名称", "系统编号", "系统", "工程名称",
+                "project_name", "projectname", "subsystem", "syscode");
+        int cScript = table.findColumn("脚本名称", "脚本", "script_name", "scriptname");
+        int cJobCn = table.findColumn("中文名称", "中文名", "作业描述", "作业说明", "描述",
+                "job_name_cn", "name_cn", "description");
+        int cScriptId = table.findColumn("操作步骤序号", "步骤序号", "序号", "script_id", "scriptid");
+        int cUpstream = table.findColumn("依赖作业", "父作业", "上游作业", "上游", "前置作业",
+                "upstream_job", "upstream", "parent", "parents");
+        // 调度表的扩展列：只作为作业属性保存，不参与链路计算
+        int cMainJob = table.findColumn("主作业名", "主作业", "main_job_name", "main_job");
+        int cFirstNode = table.findColumn("是否首节点", "首节点", "is_first_node", "first_node");
+        int cContact = table.findColumn("告警联系人", "联系人", "alert_contact", "contact");
+        int cReportDate = table.findColumn("报表日期", "report_date");
 
         List<Map<String, Object>> errors = new ArrayList<>();
         Map<String, JobRow> jobs = new LinkedHashMap<>();
@@ -105,6 +115,10 @@ public class DataImportService {
             jr.jobName = job;
             jr.projectName = project;
             jr.jobNameCn = cell(row, cJobCn);
+            jr.mainJobName = cell(row, cMainJob);
+            jr.isFirstNode = cell(row, cFirstNode);
+            jr.alertContact = cell(row, cContact);
+            jr.reportDate = cell(row, cReportDate);
             jr.scriptName = cell(row, cScript).isEmpty() ? job : cell(row, cScript);
             jr.scriptId = cell(row, cScriptId).isEmpty() ? "0" : cell(row, cScriptId);
             jr.upstream = new ArrayList<>();
@@ -425,18 +439,37 @@ public class DataImportService {
                 if (!exec(session, q.toString())) failed++;
             }
 
-            // 2) 作业节点（job_name_cn 是后加属性，老库先补一下）
+            // 2) 作业节点（中文名和调度表扩展列都是后加属性，老库先补一下）
             boolean withCn = ensureTagProperty(session, "job", "job_name_cn");
+            boolean withExt = withCn
+                    && ensureTagProperty(session, "job", "main_job_name")
+                    && ensureTagProperty(session, "job", "is_first_node")
+                    && ensureTagProperty(session, "job", "alert_contact")
+                    && ensureTagProperty(session, "job", "report_date");
             List<JobRow> all = new ArrayList<>(jobs.values());
             for (List<JobRow> batch : chunks(all, WRITE_BATCH)) {
-                StringBuilder q = new StringBuilder(withCn
-                        ? "INSERT VERTEX job(job_name, job_name_cn, project_name, script_name, script_id) VALUES "
-                        : "INSERT VERTEX job(job_name, project_name, script_name, script_id) VALUES ");
+                StringBuilder q = new StringBuilder("INSERT VERTEX job(");
+                if (withExt) {
+                    q.append("job_name, job_name_cn, main_job_name, is_first_node, alert_contact, report_date, ")
+                            .append("project_name, script_name, script_id) VALUES ");
+                } else if (withCn) {
+                    q.append("job_name, job_name_cn, project_name, script_name, script_id) VALUES ");
+                } else {
+                    q.append("job_name, project_name, script_name, script_id) VALUES ");
+                }
                 for (int i = 0; i < batch.size(); i++) {
                     JobRow j = batch.get(i);
                     if (i > 0) q.append(", ");
                     q.append(quote(j.jobName)).append(":(").append(quote(j.jobName)).append(", ");
-                    if (withCn) q.append(quote(j.jobNameCn)).append(", ");
+                    if (withExt) {
+                        q.append(quote(j.jobNameCn)).append(", ")
+                                .append(quote(j.mainJobName)).append(", ")
+                                .append(quote(j.isFirstNode)).append(", ")
+                                .append(quote(j.alertContact)).append(", ")
+                                .append(quote(j.reportDate)).append(", ");
+                    } else if (withCn) {
+                        q.append(quote(j.jobNameCn)).append(", ");
+                    }
                     q.append(quote(j.projectName)).append(", ")
                             .append(quote(j.scriptName)).append(", ")
                             .append(quote(j.scriptId)).append(")");
@@ -943,6 +976,10 @@ public class DataImportService {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("作业名称", j.jobName);
             m.put("中文名称", j.jobNameCn);
+            m.put("主作业名", j.mainJobName);
+            m.put("是否首节点", j.isFirstNode);
+            m.put("告警联系人", j.alertContact);
+            m.put("报表日期", j.reportDate);
             m.put("子系统名称", j.projectName);
             m.put("脚本名称", j.scriptName);
             m.put("依赖作业", String.join(" ", j.upstream));
@@ -986,6 +1023,10 @@ public class DataImportService {
     private static final class JobRow {
         String jobName;
         String jobNameCn = "";
+        String mainJobName = "";
+        String isFirstNode = "";
+        String alertContact = "";
+        String reportDate = "";
         String projectName;
         String scriptName;
         String scriptId;
@@ -1037,6 +1078,13 @@ public class DataImportService {
         static CsvTable parse(byte[] content) {
             if (content == null || content.length == 0) {
                 throw new ImportException("文件为空");
+            }
+            // xlsx 是 zip（PK\x03\x04），xls 是 OLE（D0 CF 11 E0）：接口只收 CSV
+            if (content.length > 4
+                    && ((content[0] == 'P' && content[1] == 'K')
+                        || ((content[0] & 0xFF) == 0xD0 && (content[1] & 0xFF) == 0xCF
+                            && (content[2] & 0xFF) == 0x11 && (content[3] & 0xFF) == 0xE0))) {
+                throw new ImportException("这是 Excel 文件：请在后台管理界面直接上传 .xlsx（界面会自动转换），接口只接受 .csv");
             }
             String text = decode(content);
             List<List<String>> all = new ArrayList<>();
