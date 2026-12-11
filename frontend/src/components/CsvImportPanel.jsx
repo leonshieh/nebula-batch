@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { adminApi } from '../services/api';
 
-const MAX_MB = 20;
+const MAX_MB = 100;
 
 const WRITE_LABELS = {
   vertices: '写入节点',
@@ -197,7 +197,7 @@ export default function CsvImportPanel({ type, title, description, columns, note
         ) : (
           <div className="admin-drop-hint">
             <strong>点击选择文件</strong>
-            <span>支持 .csv / .xlsx / .xls（Excel 读第一个工作表）· 最大 {MAX_MB}MB · 5000 行</span>
+            <span>支持 .csv / .xlsx / .xls（Excel 读第一个工作表）· 最大 {MAX_MB}MB · 20 万行</span>
           </div>
         )}
       </div>

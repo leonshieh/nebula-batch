@@ -32,6 +32,14 @@ services:
       JOB_ERROR_DB: ${JOB_ERROR_DB:-/app/data/job_error.sqlite}
       # 后台管理 /backend 的管理员 token（空=后台关闭）
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      # AI 助手（OpenAI 兼容协议，可指向内网 vLLM / Ollama / 通义私有化）
+      AI_ENABLED: ${AI_ENABLED:-true}
+      AI_MOCK: ${AI_MOCK:-false}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-deepseek-chat}
+      # 单次导入行数上限（默认 20 万行），改完 .env 后 up -d backend 即可生效
+      IMPORT_MAX_ROWS: ${IMPORT_MAX_ROWS:-200000}
     volumes:
       # NebulaGraph 连接配置（只读挂载，改后重启 backend 生效）
       - ./nebula.yaml:/app/nebula.yaml:ro

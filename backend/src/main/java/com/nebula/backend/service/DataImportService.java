@@ -38,8 +38,10 @@ import java.util.regex.Pattern;
 public class DataImportService {
 
     /** 单次导入行数上限，避免一个超大文件把图库和后端拖死 */
-    public static final int MAX_ROWS = 5000;
-    private static final int WRITE_BATCH = 100;
+    /** 单次导入行数上限：可用环境变量 IMPORT_MAX_ROWS 覆盖（默认 20 万） */
+    @Value("${import.max-rows:200000}")
+    private int maxRows;
+    private static final int WRITE_BATCH = 200;
     private static final int MAX_ERRORS = 200;
 
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -63,6 +65,7 @@ public class DataImportService {
     /** 作业 CSV：作业名称 + 子系统名称（+ 脚本名称、操作步骤序号、依赖作业）。 */
     public Map<String, Object> importJobs(byte[] content, boolean dryRun) {
         CsvTable table = CsvTable.parse(content);
+        checkRowLimit(table);
 
         // 既支持本项目自己的列名，也支持「批量调度表」那种写法：
         //   作业名 / 作业描述 / 系统编号 / 父作业
@@ -164,6 +167,7 @@ public class DataImportService {
     /** 链路 CSV：源作业（上游）+ 目标作业（下游）+ 可选依赖信息。只连接已存在的作业。 */
     public Map<String, Object> importEdges(byte[] content, boolean dryRun) {
         CsvTable table = CsvTable.parse(content);
+        checkRowLimit(table);
 
         int cSource = table.requireColumn("源作业", "上游作业", "source", "from", "上游");
         int cTarget = table.requireColumn("目标作业", "下游作业", "target", "to", "下游");
@@ -249,6 +253,7 @@ public class DataImportService {
      */
     public Map<String, Object> importFiles(byte[] content, boolean dryRun) {
         CsvTable table = CsvTable.parse(content);
+        checkRowLimit(table);
 
         int cName = table.requireColumn("文件名", "文件名称", "file_name", "filename");
         int cCn = table.findColumn("中文名称", "中文名", "file_name_cn", "name_cn");
@@ -338,6 +343,7 @@ public class DataImportService {
     /** 异常记录 CSV：作业名称、报错时间、报错类型、处理方式。图库 job_error + sqlite 双写。 */
     public Map<String, Object> importErrors(byte[] content, boolean dryRun) {
         CsvTable table = CsvTable.parse(content);
+        checkRowLimit(table);
 
         int cJob = table.requireColumn("作业名称", "job_name", "jobname", "作业名");
         int cTime = table.requireColumn("报错时间", "error_time", "time", "时间");
@@ -441,11 +447,17 @@ public class DataImportService {
 
             // 2) 作业节点（中文名和调度表扩展列都是后加属性，老库先补一下）
             boolean withCn = ensureTagProperty(session, "job", "job_name_cn");
+            boolean altered = !withCn;
             boolean withExt = withCn
                     && ensureTagProperty(session, "job", "main_job_name")
                     && ensureTagProperty(session, "job", "is_first_node")
                     && ensureTagProperty(session, "job", "alert_contact")
                     && ensureTagProperty(session, "job", "report_date");
+            if (altered || withExt != withCn) {
+                // Nebula 的 ALTER TAG 是异步生效的，紧接着 INSERT 会报 Unknown column
+                log.info("job 标签刚补过属性，等待 schema 生效 2 秒");
+                sleepQuietly(2000);
+            }
             List<JobRow> all = new ArrayList<>(jobs.values());
             for (List<JobRow> batch : chunks(all, WRITE_BATCH)) {
                 StringBuilder q = new StringBuilder("INSERT VERTEX job(");
@@ -474,10 +486,17 @@ public class DataImportService {
                             .append(quote(j.scriptName)).append(", ")
                             .append(quote(j.scriptId)).append(")");
                 }
-                if (exec(session, q.toString())) {
-                    vertexOk += batch.size();
+                if (!exec(session, q.toString())) {
+                    // 空间刚重建时 schema 可能还在同步，等 2 秒重试一次
+                    log.info("批量写入失败（schema 可能还在同步），2 秒后重试一次");
+                    sleepQuietly(2000);
+                    if (exec(session, q.toString())) {
+                        vertexOk += batch.size();
+                    } else {
+                        failed += batch.size();
+                    }
                 } else {
-                    failed += batch.size();
+                    vertexOk += batch.size();
                 }
             }
 
@@ -577,10 +596,17 @@ public class DataImportService {
                             .append(quote(f.description)).append(", ")
                             .append(quote(f.projectName)).append(")");
                 }
-                if (exec(session, q.toString())) {
-                    vertexOk += batch.size();
+                if (!exec(session, q.toString())) {
+                    // 空间刚重建时 schema 可能还在同步，等 2 秒重试一次
+                    log.info("批量写入失败（schema 可能还在同步），2 秒后重试一次");
+                    sleepQuietly(2000);
+                    if (exec(session, q.toString())) {
+                        vertexOk += batch.size();
+                    } else {
+                        failed += batch.size();
+                    }
                 } else {
-                    failed += batch.size();
+                    vertexOk += batch.size();
                 }
             }
 
@@ -879,6 +905,27 @@ public class DataImportService {
         }
     }
 
+    /** 行数上限校验（上限可由 IMPORT_MAX_ROWS 调整） */
+    private void checkRowLimit(CsvTable table) {
+        if (table.rows.size() > maxRows) {
+            throw new ImportException("单次最多导入 " + maxRows + " 行，当前 " + table.rows.size()
+                    + " 行，请拆分文件，或调整 IMPORT_MAX_ROWS");
+        }
+    }
+
+    /** 当前行数上限，供 /api/admin/import/info 展示 */
+    public int getMaxRows() {
+        return maxRows;
+    }
+
+    private void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private boolean exec(Session session, String query) throws Exception {
         ResultSet rs = session.execute(query);
         if (!rs.isSucceeded()) {
@@ -1141,10 +1188,6 @@ public class DataImportService {
                     continue;
                 }
                 table.rows.add(row.toArray(new String[0]));
-            }
-            if (table.rows.size() > MAX_ROWS) {
-                throw new ImportException("单次最多导入 " + MAX_ROWS + " 行，当前 " + table.rows.size()
-                        + " 行，请拆分文件");
             }
             if (table.rows.isEmpty()) {
                 throw new ImportException("只有表头，没有数据行");

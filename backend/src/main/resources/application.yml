@@ -13,8 +13,8 @@ spring:
   # 后台管理 CSV 导入：单文件 20MB（5000 行以内一般 < 1MB，留足余量）
   servlet:
     multipart:
-      max-file-size: 20MB
-      max-request-size: 20MB
+      max-file-size: 100MB
+      max-request-size: 100MB
 
 # NebulaGraph 连接参数由根目录 nebula.yaml 提供（nebula.yaml 中的值覆盖以下缺省值）
 nebula:

@@ -64,7 +64,7 @@ public class AdminImportController {
     @GetMapping("/info")
     public Map<String, Object> info() {
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("maxRows", DataImportService.MAX_ROWS);
+        out.put("maxRows", dataImportService.getMaxRows());
         Map<String, Object> types = new LinkedHashMap<>();
         types.put("jobs", Map.of(
                 "label", "作业与链路",
