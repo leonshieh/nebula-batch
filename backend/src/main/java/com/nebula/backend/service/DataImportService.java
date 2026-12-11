@@ -64,6 +64,14 @@ public class DataImportService {
 
     /** 作业 CSV：作业名称 + 子系统名称（+ 脚本名称、操作步骤序号、依赖作业）。 */
     public Map<String, Object> importJobs(byte[] content, boolean dryRun) {
+        return importJobs(content, dryRun, false);
+    }
+
+    /**
+     * @param sync true = 按表对齐：本文件涉及的子系统里，表里没有的作业会被删除，
+     *             这些作业的旧依赖边也会清理后按表重建
+     */
+    public Map<String, Object> importJobs(byte[] content, boolean dryRun, boolean sync) {
         CsvTable table = CsvTable.parse(content);
         checkRowLimit(table);
 
@@ -158,10 +166,59 @@ public class DataImportService {
         stats.put("dependencies", depCount);
         result.put("stats", stats);
 
+        // 同步模式：先算出「本文件涉及的子系统里、表里已经没有的作业」
+        List<String> toDelete = new ArrayList<>();
+        if (sync) {
+            List<String> existing = existingJobNames(projects);
+            for (String e : existing) {
+                if (!jobs.containsKey(e)) {
+                    toDelete.add(e);
+                }
+            }
+            Map<String, Object> plan = new LinkedHashMap<>();
+            plan.put("existing", existing.size());
+            plan.put("toDelete", toDelete.size());
+            plan.put("toCreate", jobs.size() - (existing.size() - toDelete.size()));
+            plan.put("sample", toDelete.subList(0, Math.min(50, toDelete.size())));
+            result.put("syncPlan", plan);
+        }
+
         if (!dryRun) {
-            result.put("write", writeJobs(jobs, projects));
+            result.put("write", writeJobs(jobs, projects, sync, toDelete));
         }
         return result;
+    }
+
+    /** 查询这些子系统下已有的作业名 */
+    private List<String> existingJobNames(Set<String> projects) {
+        List<String> names = new ArrayList<>();
+        if (projects.isEmpty()) {
+            return names;
+        }
+        Session session = null;
+        try {
+            session = openSession();
+            for (List<String> batch : chunks(new ArrayList<>(projects), 100)) {
+                String from = batch.stream().map(this::quote).collect(java.util.stream.Collectors.joining(", "));
+                String q = "GO FROM " + from + " OVER BELONGS_TO REVERSELY YIELD id($$) AS job_id";
+                ResultSet rs = session.execute(q);
+                if (!rs.isSucceeded()) {
+                    log.warn("查询子系统作业失败: {}", rs.getErrorMessage());
+                    continue;
+                }
+                for (int i = 0; i < rs.rowsSize(); i++) {
+                    String v = str(rs.rowValues(i), "job_id");
+                    if (v != null && !v.isEmpty()) {
+                        names.add(v);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.error("查询已有作业失败: {}", e.getMessage(), e);
+        } finally {
+            release(session);
+        }
+        return names;
     }
 
     /** 链路 CSV：源作业（上游）+ 目标作业（下游）+ 可选依赖信息。只连接已存在的作业。 */
@@ -407,16 +464,37 @@ public class DataImportService {
 
     // ============================================================ 写图库
 
-    private Map<String, Object> writeJobs(Map<String, JobRow> jobs, Set<String> projects) {
+    private Map<String, Object> writeJobs(Map<String, JobRow> jobs, Set<String> projects,
+                                          boolean sync, List<String> toDelete) {
         long start = System.currentTimeMillis();
         Map<String, Object> out = new LinkedHashMap<>();
         int vertexOk = 0;
         int edgeOk = 0;
         int failed = 0;
+        int deleted = 0;
+        int removedEdges = 0;
 
         Session session = null;
         try {
             session = openSession();
+
+            // 0) 同步模式：先删掉表里已经没有的作业（WITH EDGE 才会连带删除其边）
+            if (sync && !toDelete.isEmpty()) {
+                for (List<String> batch : chunks(toDelete, WRITE_BATCH)) {
+                    StringBuilder q = new StringBuilder("DELETE VERTEX ");
+                    for (int i = 0; i < batch.size(); i++) {
+                        if (i > 0) q.append(", ");
+                        q.append(quote(batch.get(i)));
+                    }
+                    q.append(" WITH EDGE");
+                    if (exec(session, q.toString())) {
+                        deleted += batch.size();
+                    } else {
+                        failed += batch.size();
+                    }
+                }
+                log.info("同步模式：已删除 {} 个表中不存在的作业", deleted);
+            }
 
             // 1) 工程节点：只补建缺失的，避免把已有的 application_system 冲掉
             Set<String> existingProjects = new HashSet<>();
@@ -511,7 +589,12 @@ public class DataImportService {
                 if (!exec(session, q.toString())) failed++;
             }
 
-            // 4) 依赖边：上游不存在时不静默丢弃，记进 failed 并说明
+            // 4) 同步模式：先删掉本文件交集的旧出边，再按下表重建（防止父作业被删后留下脏边）
+            if (sync) {
+                removedEdges = deleteOutgoingDependencies(session, all);
+            }
+
+            // 5) 依赖边：上游不存在时不静默丢弃，记进 failed 并说明
             List<String> upstreams = new ArrayList<>();
             for (JobRow j : all) {
                 for (String u : j.upstream) {
@@ -551,6 +634,8 @@ public class DataImportService {
             }
 
             out.put("projectsCreated", newProjects.size());
+            out.put("deletedVertices", deleted);
+            out.put("removedEdges", removedEdges);
             out.put("vertices", vertexOk);
             out.put("belongsTo", all.size());
             out.put("dependencies", edgeOk);
@@ -916,6 +1001,55 @@ public class DataImportService {
     /** 当前行数上限，供 /api/admin/import/info 展示 */
     public int getMaxRows() {
         return maxRows;
+    }
+
+    /**
+     * 删除这些作业现有的 DEPENDS_ON_JOB 出边。
+     * 同步模式下先清空再按新表重建，避免「父作业被删掉但旧边还在」。
+     */
+    private int deleteOutgoingDependencies(Session session, List<JobRow> jobs) {
+        int removed = 0;
+        try {
+            List<String> names = new ArrayList<>();
+            for (JobRow j : jobs) {
+                names.add(j.jobName);
+            }
+            List<String[]> pairs = new ArrayList<>();
+            for (List<String> batch : chunks(names, 500)) {
+                StringBuilder from = new StringBuilder();
+                for (int i = 0; i < batch.size(); i++) {
+                    if (i > 0) from.append(", ");
+                    from.append(quote(batch.get(i)));
+                }
+                ResultSet rs = session.execute("GO FROM " + from + " OVER DEPENDS_ON_JOB"
+                        + " YIELD src(edge) AS s, dst(edge) AS d");
+                if (!rs.isSucceeded()) {
+                    log.warn("查询旧依赖边失败: {}", rs.getErrorMessage());
+                    continue;
+                }
+                for (int i = 0; i < rs.rowsSize(); i++) {
+                    String s = str(rs.rowValues(i), "s");
+                    String d = str(rs.rowValues(i), "d");
+                    if (s != null && d != null) {
+                        pairs.add(new String[]{s, d});
+                    }
+                }
+            }
+            for (List<String[]> batch : chunks(pairs, WRITE_BATCH)) {
+                StringBuilder q = new StringBuilder("DELETE EDGE DEPENDS_ON_JOB ");
+                for (int i = 0; i < batch.size(); i++) {
+                    if (i > 0) q.append(", ");
+                    q.append(quote(batch.get(i)[0])).append("->").append(quote(batch.get(i)[1]));
+                }
+                if (exec(session, q.toString())) {
+                    removed += batch.size();
+                }
+            }
+            log.info("同步模式：清理旧依赖边 {} 条", removed);
+        } catch (Exception e) {
+            log.warn("清理旧依赖边失败: {}", e.getMessage());
+        }
+        return removed;
     }
 
     private void sleepQuietly(long ms) {

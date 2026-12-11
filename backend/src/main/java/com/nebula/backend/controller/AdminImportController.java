@@ -35,8 +35,11 @@ public class AdminImportController {
     @PostMapping(value = "/jobs", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Map<String, Object>> importJobs(
             @RequestPart("file") MultipartFile file,
-            @RequestParam(defaultValue = "true") boolean dryRun) {
-        return run("jobs", file, () -> dataImportService.importJobs(read(file), dryRun));
+            @RequestParam(defaultValue = "true") boolean dryRun,
+            @RequestParam(required = false) String mode) {
+        // mode=sync：按表对齐，删除本文件涉及的子系统里、表里已经没有的作业
+        boolean sync = "sync".equalsIgnoreCase(mode);
+        return run("jobs", file, () -> dataImportService.importJobs(read(file), dryRun, sync));
     }
 
     @PostMapping(value = "/edges", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

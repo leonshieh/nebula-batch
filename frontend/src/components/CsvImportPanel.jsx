@@ -6,6 +6,8 @@ const MAX_MB = 100;
 
 const WRITE_LABELS = {
   vertices: '写入节点',
+  deletedVertices: '删除作业',
+  removedEdges: '重建依赖边',
   projectsCreated: '新建工程',
   belongsTo: '归属边',
   dependencies: '依赖边',
@@ -28,10 +30,11 @@ const fmtBytes = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).t
  * 通用的「选文件 → 预览校验 → 确认导入」面板。
  * jobs / edges / errors 三种导入的交互完全一致，差异只在文案和后端 type。
  */
-export default function CsvImportPanel({ type, title, description, columns, note }) {
+export default function CsvImportPanel({ type, title, description, columns, note, allowSync = false }) {
   const inputRef = useRef(null);
   const [file, setFile] = useState(null);
   const [originName, setOriginName] = useState('');
+  const [sync, setSync] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -118,7 +121,7 @@ export default function CsvImportPanel({ type, title, description, columns, note
     setError(null);
     if (dryRun) setCommitted(null);
     try {
-      const data = await adminApi.importCsv(type, file, dryRun);
+      const data = await adminApi.importCsv(type, file, dryRun, sync ? 'sync' : undefined);
       if (dryRun) {
         setPreview(data);
       } else {
@@ -202,6 +205,24 @@ export default function CsvImportPanel({ type, title, description, columns, note
         )}
       </div>
 
+      {allowSync && (
+        <label className={`admin-sync${sync ? ' on' : ''}`}>
+          <input
+            type="checkbox"
+            checked={sync}
+            onChange={(e) => {
+              setSync(e.target.checked);
+              setPreview(null);
+              setCommitted(null);
+            }}
+          />
+          <span>
+            <b>按表对齐（全量同步）</b>
+            <em>本文件涉及的子系统里，表里已经没有的作业会被删除，依赖边按新表重建。不勾选则只增改不删除。</em>
+          </span>
+        </label>
+      )}
+
       <div className="admin-actions">
         <button type="button" className="btn-plain" disabled={!file || busy} onClick={() => run(true)}>
           {busy ? '处理中…' : '预览校验'}
@@ -225,6 +246,21 @@ export default function CsvImportPanel({ type, title, description, columns, note
       </div>
 
       {error && <div className="admin-error">{error}</div>}
+
+      {preview?.syncPlan && (
+        <div className={`admin-sync-plan${preview.syncPlan.toDelete > 0 ? ' danger' : ''}`}>
+          <div className="admin-sync-plan-head">
+            同步模式：该批子系统现有 <b>{preview.syncPlan.existing}</b> 个作业，
+            将<b>删除 {preview.syncPlan.toDelete}</b> 个、<b>新建 {preview.syncPlan.toCreate}</b> 个
+          </div>
+          {preview.syncPlan.sample?.length > 0 && (
+            <details>
+              <summary>查看将被删除的作业（前 {preview.syncPlan.sample.length} 个）</summary>
+              <code>{preview.syncPlan.sample.join('、')}</code>
+            </details>
+          )}
+        </div>
+      )}
 
       {preview && (
         <div className="admin-preview">

@@ -127,11 +127,11 @@ def reset_projects(conn, projects):
                     err_ids.add(vals[0].as_string())
         print('[reset] 命中异常记录 %d 条' % len(err_ids))
 
-        # 4) 删除（DELETE VERTEX 会级联删除关联边）
+        # 4) 删除（WITH EDGE 才会连带删除关联边）
         total = 0
         for group, label in ((job_ids, '作业'), (file_ids, '文件'), (err_ids, '异常记录')):
             for batch in chunks(sorted(group), BATCH):
-                q = 'DELETE VERTEX %s' % ', '.join('"%s"' % v for v in batch)
+                q = 'DELETE VERTEX %s WITH EDGE' % ', '.join('"%s"' % v for v in batch)
                 r = session.execute(q)
                 if not r.is_succeeded():
                     print('[reset] 删除%s失败: %s' % (label, r.error_msg()))
@@ -140,7 +140,7 @@ def reset_projects(conn, projects):
         print('[reset] 已删除顶点 %d 个' % total)
 
         # 5) 删除 project 节点本身
-        r = session.execute('DELETE VERTEX %s' % vlist)
+        r = session.execute('DELETE VERTEX %s WITH EDGE' % vlist)
         print('[reset] 删除工程节点: %s' % ('OK' if r.is_succeeded() else r.error_msg()))
 
     print('[reset] 完成：%s 的数据已删除，其他子系统保留' % ', '.join(projects))

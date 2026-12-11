@@ -326,7 +326,7 @@ public class MaintenanceService {
         if (!checkType(type, NODE_PROPS)) {
             throw new RuntimeException("未知节点类型: " + type);
         }
-        String q = String.format("DELETE VERTEX \"%s\"", esc(vid));
+        String q = String.format("DELETE VERTEX \"%s\" WITH EDGE", esc(vid));
         Session session = getSession();
         try {
             ResultSet rs = session.execute(q);

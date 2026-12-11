@@ -85,6 +85,7 @@ export default function Admin() {
           </div>
 
           <CsvImportPanel
+            allowSync
             type="jobs"
             title="作业与链路"
             description="一个文件里可以同时定义新作业和它的上游依赖，导入后自动补建工程节点与归属边。"

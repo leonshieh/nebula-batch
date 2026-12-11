@@ -210,10 +210,11 @@ export const adminApi = {
     return response.data;
   },
 
-  importCsv: async (type, file, dryRun) => {
+  importCsv: async (type, file, dryRun, mode) => {
     const form = new FormData();
     form.append('file', file);
-    const response = await uploadApi.post(`/admin/import/${type}?dryRun=${dryRun}`, form);
+    const qs = `dryRun=${dryRun}` + (mode ? `&mode=${encodeURIComponent(mode)}` : '');
+    const response = await uploadApi.post(`/admin/import/${type}?${qs}`, form);
     return response.data;
   },
 
