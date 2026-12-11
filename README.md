@@ -1,183 +1,293 @@
 # Nebula 批量作业管理系统
 
-> **分支说明（`feat/sidebar-ui-and-deploy-stack`）**
->
-> 本分支在原有代码基础上做了三件事：
->
-> 1. **目录调整**：`nebula-backend / nebula-frontend / nebula-batch-job` → `backend / frontend / batch-job`；
-> 2. **补齐部署栈**：`docker-compose.yml` 现在包含 NebulaGraph（metad/storaged/graphd）+ 后端 + 前端 + 一次性数据导入 `importer`，两条命令起全栈；
-> 3. **功能与界面**：新增 AI 助手、异常统计页签，导航改为左侧栏，且切换页签时保留输入与查询结果。
->
-> **内网 / 离线部署**：[DEPLOY-INTRANET.md](DEPLOY-INTRANET.md) —— 打包机导出镜像，内网 `docker load` 一键起。
-> **Linux 服务器部署（推荐）**：[DEPLOY-LINUX.md](DEPLOY-LINUX.md) —— Docker Compose 全流程，含端口、数据目录、初始化与排错。
-> 其它：一键部署历史说明 [README-部署.md](README-部署.md)；macOS 本机实测 [DEPLOY-NOTES-macos-arm64.md](DEPLOY-NOTES-macos-arm64.md)；后台管理 [后台管理使用说明.md](后台管理使用说明.md)。
+基于 NebulaGraph 的批量作业链路管理平台：调度表导入、作业/文件检索、链路溯源、拓扑可视化、异常统计、AI 助手与后台维护。
 
-本系统是一个基于 NebulaGraph 的批量作业链路关系管理系统，包含 Spring Boot 后端和 React 前端。
+> **部署文档**
+> - 内网 / 离线部署：[DEPLOY-INTRANET.md](DEPLOY-INTRANET.md)
+> - Linux 服务器部署：[DEPLOY-LINUX.md](DEPLOY-LINUX.md)
+> - 后台使用说明：[后台管理使用说明.md](后台管理使用说明.md)
+> - 拓扑图说明：[拓扑图优化说明.md](拓扑图优化说明.md)
+
+---
 
 ## 项目结构
 
 ```
 nebula_graph_manager/
-├── docker-compose.yml    # 图库三件套 + 后端 + 前端 + importer
-├── .env.example          # 端口 / 密码 / 镜像源 / AI Key 等参数
-├── batch-job/            # 建空间、建 Schema、导 CSV 数据（Python）
-├── backend/              # Spring Boot 后端
-├── frontend/             # React 前端（Vite + cytoscape + mermaid）
-├── docs/screenshots/     # 界面截图
-└── README-部署.md        # 一键部署与排障
+├── docker-compose.yml            # 后端 + 前端 + importer（连外部图库）
+├── docker-compose.nebula.yml     # 叠加：内置 NebulaGraph 三件套
+├── nebula.yaml                   # 图库连接配置（host/port/user/password/space）
+├── .env.example                  # 端口 / token / AI / 导入上限等参数
+├── backend/                      # Spring Boot 3.2 后端
+├── frontend/                     # React 18 + Vite 前端（cytoscape / mermaid）
+├── batch-job/                    # Python：建空间、建 schema、导数据、清库
+│   ├── scripts/                  # reset_data / ensure_schema / bootstrap 等
+│   └── data/                     # CSV 数据 + job_error.sqlite
+├── scripts/                      # 离线打包、批量导入、CSV 预处理
+└── docs/screenshots/
 ```
 
 ## 功能特性
 
-### 后端（Spring Boot）
-1. **批量作业链路关系查询**：按作业名称查询上下游链路
-2. **作业拓扑图生成**：生成指定作业的上下游链路拓扑图（JPG 格式）
-3. **子系统拓扑图导出**：导出整个子系统的作业拓扑关系图
+| 模块 | 能力 |
+|---|---|
+| 作业检索 | 按作业名/子系统检索、排序、CSV 导出 |
+| 文件检索 | 按文件名/分类检索，查看关联上下游作业 |
+| 链路溯源 | 多级上下游（默认 3 级可调）、拓扑图、子系统泳道、只看向链路、文件节点、悬浮详情、AI 解读 |
+| 异常统计 | 图库 + sqlite 双数据源、周/月趋势、高频错误、处置方案 |
+| AI 助手 | 7 个只读工具，OpenAI 兼容协议，可接内网模型 |
+| 后台管理 | `/backend`：数据导入（4 类）、异常记录维护、节点/路径维护 |
 
-### 前端（React）
-1. **作业链路查询界面**：可视化查询作业上下游链路
-2. **拓扑图展示**：展示生成的拓扑图并支持下载
-3. **子系统拓扑图导出**：一键导出子系统全量拓扑图
+---
 
-## 快速开始
+## 快速开始（Docker Compose）
 
-### 环境要求
-
-- Java 17+
-- Node.js 16+
-- Maven 3.8+
-- NebulaGraph 3.0+
-
-### 后端启动
-
-1. 进入后端目录
 ```bash
-cd nebula-backend
+cp .env.example .env
+# 必改：ADMIN_TOKEN（留空则后台 503）
+vi .env
+
+DC="docker compose -f docker-compose.yml -f docker-compose.nebula.yml"
+
+$DC up -d --build
+$DC --profile init run --rm --entrypoint python importer scripts/bootstrap_nebula.py
+$DC --profile init run --rm importer          # 仅当 batch-job/data 有 CSV
+
+curl -s http://localhost:8080/api/health
 ```
 
-2. 修改配置文件 `src/main/resources/application.yml` 中的 NebulaGraph 连接信息
+访问：
 
-3. 使用 Maven 构建和运行
+- 主应用 `http://<IP>:8083`
+- 后台 `http://<IP>:8083/backend`（token 见 `.env`）
+
+**已有 Nebula 集群时**：只起应用，不要图库三件套。
+
 ```bash
-mvn clean install
-mvn spring-boot:run
+vi nebula.yaml          # host 改成外部 graphd 地址
+docker compose -f docker-compose.yml up -d
+docker compose -f docker-compose.yml run --rm --profile init \
+  -v "$PWD/batch-job/scripts:/app/scripts:ro" \
+  --entrypoint python importer scripts/ensure_schema.py   # 非破坏性建空间/schema
 ```
 
-后端服务将在 `http://localhost:8080` 启动
+---
 
-### 前端启动
+## 更新 / 升级
 
-1. 进入前端目录
+### 0. 先判断要更新哪个组件
+
+| 改动的文件 | 需要更新的组件 | 服务是否要重启 |
+|---|---|---|
+| `backend/src/**`、`application.yml` | 后端镜像 | 是（backend） |
+| `frontend/src/**`、`nginx.conf`、`package.json` | 前端镜像 | 是（frontend） |
+| `batch-job/**`（脚本/模型） | importer 镜像，或挂载脚本 | 视情况 |
+| `docker-compose.yml`、`.env` | 不需要镜像 | 是（对应服务，建议 `--force-recreate`） |
+| `nebula.yaml` | 不需要镜像 | 是（backend） |
+
+> 图库数据、`batch-job/data`、`.env` 都在卷/挂载目录里，**更新镜像不会丢数据**。
+
+### 1. 升级前先备份镜像 tag（方便回滚）
+
 ```bash
-cd nebula-frontend
+docker tag nebula-backend:1.0.0  nebula-backend:bak-$(date +%m%d)
+docker tag nebula-frontend:1.0.0 nebula-frontend:bak-$(date +%m%d)
 ```
 
-2. 安装依赖
+### 方式 A：有构建环境，重新构建镜像（推荐）
+
 ```bash
-npm install
+cd nebula_graph_manager
+git pull
+
+DC="docker compose -f docker-compose.yml -f docker-compose.nebula.yml"
+$DC build backend frontend
+$DC up -d backend frontend
 ```
 
-3. 启动开发服务器
+`up -d` 检测到镜像变化会自动重建容器。
+
+### 方式 B：内网无构建环境，只替换产物（不需要重新构建）
+
+前提：在别处构建好 **jar**（与服务器同 Java 17）和 **前端 dist**（静态文件与架构无关），拷进服务器。
+
 ```bash
-npm run dev
+DC="docker compose -f docker-compose.yml -f docker-compose.nebula.yml"
+
+# ---- 后端 ----
+docker cp nebula-backend-1.0.0.jar nb-backend:/app/app.jar
+docker restart nb-backend
+docker commit nb-backend nebula-backend:1.0.0     # 固化，避免重建容器丢失
+
+# ---- 前端 ----
+docker cp dist/. nb-frontend:/usr/share/nginx/html/
+docker cp nginx.conf nb-frontend:/etc/nginx/nginx.conf
+docker exec nb-frontend nginx -s reload
+docker commit nb-frontend nebula-frontend:1.0.0
+
+# ---- 确认 ----
+curl -s http://127.0.0.1:8080/api/health
 ```
 
-前端界面将在 `http://localhost:3000` 打开
+> `docker commit` 是为了让「删除容器后重建」仍然使用新代码；不 commit 只 `cp` 的话，容器一旦重建就回到旧版本。
 
-## API 文档
+### 方式 C：打包机出镜像，内网加载
 
-### 1. 作业链路查询
+```bash
+# 能上网的打包机（架构要与服务器一致，x86 用 linux/amd64）
+./scripts/make-offline-bundle.sh --platform linux/amd64 --external-nebula
 
-**接口**: `POST /api/jobs/trace`
-
-**请求体**:
-```json
-{
-  "jobName": "作业名称",
-  "projectName": "子系统名称",
-  "upstreamMaxLength": 10,
-  "downstreamMaxLength": 10
-}
+# 内网服务器
+tar xzf nebula-offline-*.tar.gz && cd nebula-offline-*
+docker load -i images.tar
+./load-offline.sh --external-nebula --no-import
 ```
 
-**响应**:
-```json
-{
-  "targetJob": { ... },
-  "upstreamPathCount": 5,
-  "upstreamPaths": [ ... ],
-  "downstreamPathCount": 3,
-  "downstreamPaths": [ ... ]
-}
+### 2. 更新后验证清单
+
+```bash
+# ① 后端健康
+curl -s http://127.0.0.1:8080/api/health
+# 期望 {"service":"nebula-backend","status":"healthy"}
+
+# ② 后台鉴权与导入上限（判断版本：5000=旧，200000=新）
+TOKEN=$(grep '^ADMIN_TOKEN=' .env | cut -d= -f2)
+curl -s -H "X-Admin-Token: $TOKEN" http://127.0.0.1:8080/api/admin/import/info \
+  | python3 -c "import json,sys; print('maxRows =', json.load(sys.stdin)['maxRows'])"
+
+# ③ 作业检索
+curl -s -X POST http://127.0.0.1:8080/api/jobs/search \
+  -H 'Content-Type: application/json' -d '{"page":1,"pageSize":5}'
+
+# ④ 前端页面
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8083/
 ```
 
-### 2. 作业拓扑图生成
+浏览器再确认两处：
 
-**接口**: `POST /api/jobs/topology/image`
+- 后台「数据导入 → 作业与链路」能看到 **「按表对齐（全量同步）」** 勾选项（新版本才有）
+- 链路溯源能正常出图
 
-**请求体**: 同作业链路查询
+### 3. 回滚
 
-**响应**: JPG 格式的图片文件
-
-### 3. 子系统拓扑图导出
-
-**接口**: `POST /api/subsystem/topology/image`
-
-**请求体**:
-```json
-{
-  "projectName": "子系统名称"
-}
+```bash
+docker tag nebula-backend:bak-0101  nebula-backend:1.0.0
+docker tag nebula-frontend:bak-0101 nebula-frontend:1.0.0
+docker compose -f docker-compose.yml -f docker-compose.nebula.yml up -d --force-recreate backend frontend
 ```
 
-**响应**: JPG 格式的图片文件
+### 4. 更新时容易踩的坑
 
-### 4. 健康检查
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 改完 `.env` 没生效 | 容器没重建 | `up -d --force-recreate <服务>` |
+| 后端报 `All servers are broken` | Nebula 重启后旧连接失效 | 重启 backend |
+| 后台 503 | `.env` 没有 `ADMIN_TOKEN` | 填上后重建 backend |
+| 前端页面 404/白屏 | dist 没打全或路径不对 | 检查 `/usr/share/nginx/html` 下有没有 `index.html`、`assets/` |
+| 导入报 `Unknown column` | schema 刚改完还没同步 | 等几秒重试（新版已自动等待+重试） |
 
-**接口**: `GET /api/health`
+---
 
-**响应**:
-```json
-{
-  "status": "healthy",
-  "service": "nebula-backend"
-}
+## 数据导入
+
+### 后台导入（推荐）
+
+后台 → 数据导入：
+
+1. **作业与链路**：一个文件同时定义作业与其父作业，自动建工程节点、归属边、依赖边
+2. **链路关系**：只连已存在的作业，适合补边或改依赖类型
+3. **文件与边**：建文件节点与输入/输出文件边
+4. **异常记录**：异常处置记录（双写图库 + sqlite）
+
+支持 `.csv / .xlsx`（Excel 读第一个工作表），表头兼容两套写法：
+
+| 调度表写法 | 标准写法 |
+|---|---|
+| 作业名 | 作业名称 |
+| 作业描述 | 中文名称 |
+| 系统编号 | 子系统名称 |
+| 父作业 | 依赖作业 |
+| 主作业名 / 是否首节点 / 告警联系人 / 报表日期 | 仅作为作业属性保存 |
+
+### 按表对齐（全量同步）
+
+勾选「按表对齐（全量同步）」后：表里新增的插入、变化的覆盖、**图库有而表里没有的删除**，依赖边按新表重建。
+不勾选则只增改不删。删除范围仅限**本文件涉及的子系统**。
+
+### 命令行批量导入
+
+```bash
+# 本地：xlsx 批量转 CSV 分片（需要 openpyxl）
+python3 scripts/prepare_csv.py --dir ./iops_output --out ./import_csv
+
+# 服务器：批量导入（纯标准库，两遍补跨文件依赖）
+python3 scripts/batch_import.py --dir ./import_csv --url http://127.0.0.1:8083 \
+  --token "$TOKEN" --dry-run
+python3 scripts/batch_import.py --dir ./import_csv --url http://127.0.0.1:8083 --token "$TOKEN"
 ```
+
+无 python3 时用 importer 容器跑：
+
+```bash
+docker compose -f docker-compose.yml --profile init run --rm \
+  -v "$PWD/import_csv:/w" -v "$PWD/scripts:/s:ro" \
+  --entrypoint python importer /s/batch_import.py \
+  --dir /w --url http://backend:8080 --token "$TOKEN"
+```
+
+---
+
+## 运维常用
+
+```bash
+DC="docker compose -f docker-compose.yml -f docker-compose.nebula.yml"
+
+# 清空图库（全清重建 / 仅删指定子系统）
+$DC --profile init run --rm -v "$PWD/batch-job/scripts:/app/scripts:ro" \
+  --entrypoint python importer scripts/reset_data.py --yes
+$DC --profile init run --rm -v "$PWD/batch-job/scripts:/app/scripts:ro" \
+  --entrypoint python importer scripts/reset_data.py --yes --only-projects ENGINEER_A,ENGINEER_B
+
+# 清空异常统计（sqlite）
+rm -f batch-job/data/job_error.sqlite && $DC up -d backend
+
+# 日志
+$DC logs -f backend
+$DC logs -f frontend
+
+# 冒烟测试
+./verify.sh
+```
+
+---
+
+## API 摘要
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/health` | 健康检查 |
+| `POST /api/jobs/search` | 作业检索（分页/排序/过滤） |
+| `POST /api/jobs/trace` | 链路溯源 |
+| `POST /api/jobs/topology/graph` | 作业拓扑数据 |
+| `POST /api/subsystem/topology/graph` | 子系统拓扑数据 |
+| `POST /api/files/search` | 文件检索 |
+| `GET /api/errors/stats` | 异常统计 |
+| `GET /api/ai/status` | AI 配置状态 |
+| `POST /api/ai/chat` | AI 对话（只读工具） |
+| `POST /api/admin/import/{jobs,edges,files,errors}` | 批量导入（`dryRun`、`mode=sync`） |
+| `GET/POST/PUT/DELETE /api/maintenance/...` | 节点与路径维护 |
+
+> 后台接口需要请求头 `X-Admin-Token: <ADMIN_TOKEN>`。
+
+---
 
 ## 技术栈
 
-### 后端
-- Spring Boot 3.2.0
-- NebulaGraph Java Client 3.6.0
-- Graphviz Java (用于生成拓扑图)
-- Lombok
+- 后端：Spring Boot 3.2、Nebula Java Client 3.0、sqlite-jdbc、Lombok
+- 前端：React 18、Vite 5、cytoscape + cytoscape-dagre、mermaid、SheetJS（浏览器内解析 Excel）
+- 数据层：NebulaGraph 3.6、SQLite（异常记录）
+- 部署：Docker Compose、nginx、多阶段构建
 
-### 前端
-- React 18.2.0
-- Vite 5.0.0
-- Axios (HTTP 客户端)
-
-## 配置说明
-
-### 后端配置 (`application.yml`)
-```yaml
-nebula:
-  host: NebulaGraph 主机地址
-  port: NebulaGraph 端口
-  username: 用户名
-  password: 密码
-  space: 图空间名称
-  connection-pool-size: 连接池大小
-```
-
-## 使用说明
-
-1. 确保 NebulaGraph 服务已启动并配置正确
-2. 启动后端服务
-3. 启动前端服务
-4. 在浏览器中打开前端界面
-5. 使用界面进行作业链路查询和拓扑图生成
-
-## 项目许可证
+## 许可证
 
 MIT License
