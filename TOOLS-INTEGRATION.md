@@ -192,6 +192,24 @@ printf '%s\n%s\n%s\n' \
 
 ---
 
+## 三·五、写入接口（不是工具，需 token）
+
+除只读工具外，另有一个**单条写入**接口，供机器人把「异常处理记录」写回系统：
+
+```http
+POST /api/admin/errors/record?dryRun=true|false
+X-Admin-Token: <ADMIN_TOKEN>
+
+{"jobName":"ABSS00","errorTime":"2026-12-12 08:00","errorType":"ORA-01861","solution":"改 YYYYMMDD 后重跑"}
+```
+
+- `errorTime` 支持 `2026-12-12 08:00` / `2026-12-12` / `12-12 08:00` / `08:30`，统一归一化到**分钟**
+- 同一作业同一分钟重复写入 = **覆盖**（`dryRun` 会返回 `overwrites: true`）
+- 作业不存在会返回 400，避免错别字造出孤儿记录
+- 该接口在 `/api/admin/**` 下，**必须带 token**，与只读工具不同
+
+> 只读工具清单里**没有**写入工具，写入只能走这个需要 token 的接口。
+
 ## 四、安全与权限
 
 - 工具接口**只读**，不会写图库、不会删数据

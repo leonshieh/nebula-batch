@@ -189,6 +189,102 @@ public class DataImportService {
         return result;
     }
 
+    /**
+     * 单条写入异常处理记录（供 dd-bridge 等外部入口使用）。
+     * VID = 作业名#报错时间，时间归一化到分钟，同一作业同一分钟重复写入即覆盖。
+     */
+    public Map<String, Object> saveErrorRecord(String jobName, String errorTime,
+                                               String errorType, String solution, boolean dryRun) {
+        String job = jobName == null ? "" : jobName.trim();
+        if (job.isEmpty()) {
+            throw new ImportException("作业名不能为空");
+        }
+        if (job.length() > 255) {
+            throw new ImportException("作业名超过 255 字符");
+        }
+        String time = normalizeErrorTime(errorTime == null ? "" : errorTime.trim());
+        if (time == null) {
+            throw new ImportException("报错时间格式不对，示例：2026-12-12 08:00（也支持 2026-12-12 / 12-12 08:00）");
+        }
+        String type = errorType == null ? "" : errorType.trim();
+        String sol = solution == null ? "" : solution.trim();
+        if (sol.length() > 2000) {
+            sol = sol.substring(0, 2000) + "…";
+        }
+
+        boolean jobExists = lookupExistingJobs(Collections.singletonList(job)).containsKey(job);
+        String vid = job + "#" + time;
+        boolean exists = errorRecordExists(vid);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", vid);
+        out.put("jobName", job);
+        out.put("errorTime", time);
+        out.put("errorType", type);
+        out.put("solution", sol);
+        out.put("jobExists", jobExists);
+        out.put("overwrites", exists);
+        if (!jobExists) {
+            throw new ImportException("作业不存在：" + job + "（请先核对作业名，或用搜索确认后再录）");
+        }
+        if (dryRun) {
+            out.put("dryRun", true);
+            return out;
+        }
+
+        ErrorRow er = new ErrorRow();
+        er.jobName = job;
+        er.errorTime = time;
+        er.errorType = type;
+        er.solution = sol;
+        out.put("dryRun", false);
+        out.put("write", writeErrors(Collections.singletonList(er)));
+        return out;
+    }
+
+    /** 报错时间归一化到分钟：2026-12-12 08:00:00 / 2026-12-12 08:00 / 2026-12-12 / 12-12 08:00 / 08:30 */
+    private String normalizeErrorTime(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        String s = raw.replace('年', '-').replace('月', '-').replace("日", "")
+                .replace('/', '-').replace('.', '-').replace('T', ' ').trim();
+        s = s.replaceAll("\\s+", " ");
+
+        if (s.matches("\\d{1,2}:\\d{2}")) {
+            s = java.time.LocalDate.now() + " " + s;
+        } else if (s.matches("\\d{1,2}-\\d{1,2}.*")) {
+            s = java.time.Year.now().getValue() + "-" + s;
+        }
+        if (s.matches("\\d{4}-\\d{1,2}-\\d{1,2}")) {
+            s = s + " 00:00";
+        }
+        for (String pattern : new String[]{"yyyy-M-d H:m:s", "yyyy-M-d H:m"}) {
+            try {
+                LocalDateTime dt = LocalDateTime.parse(s,
+                        java.time.format.DateTimeFormatter.ofPattern(pattern));
+                return dt.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+            } catch (Exception ignored) {
+                // 换下一个格式
+            }
+        }
+        return null;
+    }
+
+    private boolean errorRecordExists(String vid) {
+        Session session = null;
+        try {
+            session = openSession();
+            ResultSet rs = session.execute("FETCH PROP ON job_error " + quote(vid) + " YIELD job_error.job_name");
+            return rs.isSucceeded() && rs.rowsSize() > 0;
+        } catch (Exception e) {
+            log.warn("查询异常记录失败: {}", e.getMessage());
+            return false;
+        } finally {
+            release(session);
+        }
+    }
+
     /** 查询这些子系统下已有的作业名 */
     private List<String> existingJobNames(Set<String> projects) {
         List<String> names = new ArrayList<>();
