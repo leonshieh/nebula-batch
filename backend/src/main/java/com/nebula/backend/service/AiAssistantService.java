@@ -275,6 +275,16 @@ public class AiAssistantService {
         return tools;
     }
 
+    /** 供外部系统对接：返回 OpenAI 格式的工具定义 */
+    public List<Map<String, Object>> listTools() {
+        return toolDefinitions();
+    }
+
+    /** 供外部系统对接：按名字执行工具，返回 JSON 字符串 */
+    public String callTool(String name, String argsJson) throws Exception {
+        return executeTool(name, argsJson);
+    }
+
     private String executeTool(String name, String argsJson) throws Exception {
         JsonNode args = argsJson == null || argsJson.isBlank() ? mapper.createObjectNode() : mapper.readTree(argsJson);
 
@@ -329,7 +339,7 @@ public class AiAssistantService {
                 return mapper.writeValueAsString(errorStatsService.build(topN));
             }
             default:
-                return "{\"error\":\"未知工具: " + name + "\"}";
+                throw new IllegalArgumentException("未知工具: " + name);
         }
     }
 

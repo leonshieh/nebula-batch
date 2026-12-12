@@ -7,6 +7,7 @@
 > - Linux 服务器部署：[DEPLOY-LINUX.md](DEPLOY-LINUX.md)
 > - 后台使用说明：[后台管理使用说明.md](后台管理使用说明.md)
 > - 拓扑图说明：[拓扑图优化说明.md](拓扑图优化说明.md)
+> - 工具对外接入：[TOOLS-INTEGRATION.md](TOOLS-INTEGRATION.md)
 
 ---
 
@@ -276,6 +277,8 @@ $DC logs -f frontend
 | `POST /api/ai/chat` | AI 对话（只读工具） |
 | `POST /api/admin/import/{jobs,edges,files,errors}` | 批量导入（`dryRun`、`mode=sync`） |
 | `GET/POST/PUT/DELETE /api/maintenance/...` | 节点与路径维护 |
+| `GET /api/tools` | 工具清单（OpenAI tools 格式） |
+| `POST /api/tools/call` | 执行工具（供外部系统/Agent 调用） |
 
 > 后台接口需要请求头 `X-Admin-Token: <ADMIN_TOKEN>`。
 
