@@ -285,6 +285,114 @@ public class DataImportService {
         }
     }
 
+    /**
+     * 导出某个子系统的作业及其依赖，格式与导入模板一致，可直接再导入（用于误删回滚）。
+     */
+    public String exportJobsCsv(String projectName) {
+        if (projectName == null || projectName.isBlank()) {
+            throw new ImportException("projectName 不能为空");
+        }
+        String project = projectName.trim();
+        List<String> vids = listJobNames(project);
+        if (vids.isEmpty()) {
+            return "作业名称,中文名称,主作业名,是否首节点,告警联系人,报表日期,子系统名称,脚本名称,依赖作业\n";
+        }
+        Map<String, String[]> rows = new LinkedHashMap<>();   // job -> props
+        Map<String, List<String>> deps = new HashMap<>();
+
+        Session session = null;
+        try {
+            session = openSession();
+            for (List<String> batch : chunks(vids, WRITE_BATCH)) {
+                StringBuilder in = new StringBuilder();
+                for (int i = 0; i < batch.size(); i++) {
+                    if (i > 0) {
+                        in.append(", ");
+                    }
+                    in.append(quote(batch.get(i)));
+                }
+                ResultSet rs = session.execute("FETCH PROP ON job " + in
+                        + " YIELD job.job_name, job.job_name_cn, job.main_job_name, job.is_first_node,"
+                        + " job.alert_contact, job.report_date, job.project_name, job.script_name");
+                if (!rs.isSucceeded()) {
+                    throw new ImportException("导出作业失败: " + rs.getErrorMessage());
+                }
+                for (int i = 0; i < rs.rowsSize(); i++) {
+                    ResultSet.Record r = rs.rowValues(i);
+                    String name = str(r, "job.job_name");
+                    if (name == null || name.isEmpty()) {
+                        continue;
+                    }
+                    rows.put(name, new String[]{
+                            nz(str(r, "job.job_name_cn")), nz(str(r, "job.main_job_name")),
+                            nz(str(r, "job.is_first_node")), nz(str(r, "job.alert_contact")),
+                            nz(str(r, "job.report_date")),
+                            nz(str(r, "job.project_name")).isEmpty() ? project : str(r, "job.project_name"),
+                            nz(str(r, "job.script_name"))});
+                }
+            }
+            for (List<String> batch : chunks(vids, 500)) {
+                StringBuilder from = new StringBuilder();
+                for (int i = 0; i < batch.size(); i++) {
+                    if (i > 0) {
+                        from.append(", ");
+                    }
+                    from.append(quote(batch.get(i)));
+                }
+                ResultSet rs = session.execute("GO FROM " + from
+                        + " OVER DEPENDS_ON_JOB YIELD src(edge) AS s, dst(edge) AS d");
+                if (!rs.isSucceeded()) {
+                    continue;
+                }
+                for (int i = 0; i < rs.rowsSize(); i++) {
+                    String s = str(rs.rowValues(i), "s");
+                    String d = str(rs.rowValues(i), "d");
+                    if (s != null && d != null) {
+                        deps.computeIfAbsent(s, k -> new ArrayList<>()).add(d);
+                    }
+                }
+            }
+        } catch (ImportException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ImportException("导出作业失败: " + e.getMessage());
+        } finally {
+            release(session);
+        }
+
+        StringBuilder csv = new StringBuilder();
+        csv.append("作业名称,中文名称,主作业名,是否首节点,告警联系人,报表日期,子系统名称,脚本名称,依赖作业\n");
+        for (Map.Entry<String, String[]> e : rows.entrySet()) {
+            String[] p = e.getValue();
+            List<String> up = deps.get(e.getKey());
+            csv.append(csvCell(e.getKey())).append(',')
+                    .append(csvCell(p[0])).append(',')
+                    .append(csvCell(p[1])).append(',')
+                    .append(csvCell(p[2])).append(',')
+                    .append(csvCell(p[3])).append(',')
+                    .append(csvCell(p[4])).append(',')
+                    .append(csvCell(p[5])).append(',')
+                    .append(csvCell(p[6])).append(',')
+                    .append(csvCell(up == null ? "" : String.join(" ", up)))
+                    .append('\n');
+        }
+        return csv.toString();
+    }
+
+    private String nz(String v) {
+        return v == null ? "" : v;
+    }
+
+    private String csvCell(String v) {
+        if (v == null) {
+            return "";
+        }
+        if (v.contains(",") || v.contains("\"") || v.contains("\n") || v.contains("\r")) {
+            return "\"" + v.replace("\"", "\"\"") + "\"";
+        }
+        return v;
+    }
+
     /** 列出某个子系统下全部作业名（供批量同步比对） */
     public List<String> listJobNames(String projectName) {
         List<String> names = new ArrayList<>();

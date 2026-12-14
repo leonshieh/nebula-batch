@@ -27,6 +27,20 @@ public class AdminJobMaintenanceController {
 
     private final DataImportService dataImportService;
 
+    @GetMapping("/export")
+    public ResponseEntity<String> export(@RequestParam String projectName) {
+        try {
+            String csv = dataImportService.exportJobsCsv(projectName);
+            String filename = "jobs-" + projectName.replaceAll("[^\\w\\u4e00-\\u9fff-]", "_") + ".csv";
+            return ResponseEntity.ok()
+                    .header("Content-Type", "text/csv; charset=UTF-8")
+                    .header("Content-Disposition", "attachment; filename=backup.csv; filename*=UTF-8''" + filename)
+                    .body(csv);
+        } catch (DataImportService.ImportException e) {
+            return ResponseEntity.badRequest().body("{\"ok\":false,\"error\":\"" + e.getMessage() + "\"}");
+        }
+    }
+
     @GetMapping("/names")
     public ResponseEntity<Map<String, Object>> names(@RequestParam String projectName) {
         try {

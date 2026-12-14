@@ -195,8 +195,11 @@ def save_state(path, state):
 
 
 def safe_name(text):
+    # 注意：不能用内置 hash()，它每个进程随机化，重跑时会找不到上一轮的文件
+    import hashlib
     base = re.sub(r'[^\w\u4e00-\u9fff-]+', '_', text)[:80]
-    return '%s_%s' % (base, abs(hash(text)) % 100000)
+    digest = hashlib.md5(text.encode('utf-8')).hexdigest()[:8]
+    return '%s_%s' % (base, digest)
 
 
 # ------------------------------------------------------------------ main
@@ -212,6 +215,9 @@ def main():
     ap.add_argument('--sync', action='store_true', help='导入后清理图库中本次未出现的作业')
     ap.add_argument('--no-prune', action='store_true', help='--sync 时只导入不清理')
     ap.add_argument('--state', default=None, help='断点续跑状态文件，默认 <dir>/.import_state.json')
+    ap.add_argument('--backup', default=None,
+                    help='清理前把各子系统导出成 CSV 备份到这里（默认 <dir>/backup-<时间>）')
+    ap.add_argument('--no-backup', action='store_true', help='清理前不备份（不推荐）')
     ap.add_argument('--max-delete-ratio', type=float, default=0.5,
                     help='单子系统删除比例超过该值则跳过并告警，默认 0.5')
     args = ap.parse_args()
@@ -315,7 +321,13 @@ def main():
         return 0 if total_failed == 0 else 1
 
     if args.sync and not args.no_prune:
-        prune(args, state, name_dir, state_path)
+        backup_dir = None
+        if not args.no_backup:
+            backup_dir = args.backup or os.path.join(
+                args.dir, 'backup-' + time.strftime('%Y%m%d-%H%M%S'))
+            os.makedirs(backup_dir, exist_ok=True)
+            print('\n清理前备份目录：%s' % backup_dir)
+        prune(args, state, name_dir, state_path, backup_dir)
 
     print('\n汇总：文件 %d 个，数据 %d 行，节点 %d，依赖边 %d，失败 %d' % (
         len(todo) - skipped_files, total_rows, total_vertices, total_edges, total_failed))
@@ -334,7 +346,28 @@ def read_names(path):
     return names
 
 
-def prune(args, state, name_dir, state_path):
+def backup_project(args, project, backup_dir):
+    """导出某子系统的作业+依赖为 CSV，失败返回 None（调用方应放弃该子系统的删除）。"""
+    if not backup_dir:
+        return None
+    path = os.path.join(backup_dir, safe_name(project) + '.csv')
+    if os.path.exists(path) and os.path.getsize(path) > 0:
+        return path
+    url = '%s/api/admin/jobs/export?projectName=%s' % (
+        args.url.rstrip('/'), urllib.parse.quote(project))
+    req = urllib.request.Request(url, headers={'X-Admin-Token': args.token}, method='GET')
+    try:
+        with urllib.request.urlopen(req, timeout=600) as resp:
+            data = resp.read()
+    except Exception as e:
+        print('  [!] %s 备份失败：%s（已跳过该子系统，不删除任何作业）' % (project, e))
+        return None
+    with open(path, 'wb') as f:
+        f.write(data)
+    return path
+
+
+def prune(args, state, name_dir, state_path, backup_dir=None):
     """按子系统比对：图库有、本次没导入的作业删掉。"""
     projects = sorted(state['projects'])
     if not projects:
@@ -363,6 +396,10 @@ def prune(args, state, name_dir, state_path):
                   '确认无误后加 --max-delete-ratio 1 重跑' % (
                       project, len(stale), len(current), ratio * 100, args.max_delete_ratio * 100))
             continue
+        if backup_dir:
+            if backup_project(args, project, backup_dir) is None:
+                skipped.append((project, len(stale), len(current)))
+                continue
         dres = _request('%s/api/admin/jobs/delete' % args.url.rstrip('/'),
                         args.token, {'jobs': stale})
         if not dres.get('ok'):
@@ -371,7 +408,10 @@ def prune(args, state, name_dir, state_path):
         total_deleted += dres.get('deleted', 0)
         print('  %-40s 删除 %d 个' % (project, len(stale)))
     print('清理完成：共删除 %d 个作业%s' % (
-        total_deleted, '，%d 个子系统因超阈值跳过' % len(skipped) if skipped else ''))
+        total_deleted, '，%d 个子系统跳过' % len(skipped) if skipped else ''))
+    if backup_dir:
+        print('回滚方式：python3 batch_import.py --dir %s --url %s --token <token> --no-prune' % (
+            backup_dir, args.url))
 
 
 if __name__ == '__main__':

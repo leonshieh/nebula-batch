@@ -263,6 +263,17 @@ python3 scripts/batch_import.py --dir ./import_csv \
 - 默认每片 4900 行，`--chunk` 可调
 - 删除比例超过 **50%** 的子系统会被跳过并告警（防止目录不完整导致误删），
   确认无误后加 `--max-delete-ratio 1` 重跑
+- **清理前自动备份**：每个会被删减的子系统导出成 CSV 放到 `<dir>/backup-<时间>/`，
+  导出失败则该子系统不删除。`--no-backup` 可关闭
+
+**回滚**（误删后恢复）：
+
+```bash
+python3 scripts/batch_import.py --dir ./import_csv/backup-20261214-085313 \
+  --url http://127.0.0.1:8001 --token "$ADMIN_TOKEN" --no-prune
+```
+
+> 备份包含作业属性与依赖边；文件关系、异常记录不在备份范围内。
 
 **性能参考**（单机 Nebula，本机实测）：
 
