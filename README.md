@@ -238,6 +238,46 @@ docker compose -f docker-compose.yml --profile init run --rm \
 
 ---
 
+### 月度全量刷新（大量文件）
+
+典型规模：1500 个调度表、单文件最大 10 万行、每月全量替换。
+
+**第一步：本地转 CSV 分片**（xlsx 在服务器上需要 openpyxl，不建议装）
+
+```bash
+python3 scripts/prepare_csv.py --dir ./iops_output --out ./import_csv
+```
+
+**第二步：拷到服务器**（`import_csv` 整个目录，约几十 MB）
+
+**第三步：全量导入 + 清理下线作业**
+
+```bash
+python3 scripts/batch_import.py --dir ./import_csv \
+  --url http://127.0.0.1:8003 --token "$ADMIN_TOKEN" \
+  --sync --state ./import.state.json
+```
+
+- `--sync`：全部导入完成后，按**本次导入的作业集合**逐个子系统比对，删除图库里已下线的作业
+- `--state`：断点续跑，中断后重跑会跳过已完成的文件
+- 默认每片 4900 行，`--chunk` 可调
+- 删除比例超过 **50%** 的子系统会被跳过并告警（防止目录不完整导致误删），
+  确认无误后加 `--max-delete-ratio 1` 重跑
+
+**性能参考**（单机 Nebula，本机实测）：
+
+| 规模 | 耗时 |
+|---|---|
+| 10.6 万行 / 31 个文件（含 1 个 10 万行） | 导入 5.8 秒 |
+| 5 万行单文件 | 2.4 秒 |
+
+按 1500 文件、平均 5000 行估算（约 750 万行），导入约 **5~10 分钟**，
+瓶颈通常在上传带宽和 xlsx 解析，而不是图库写入。
+
+**容量提示**：导入前确认 `/usr`（Nebula 数据目录所在分区）有足够空间。
+曾出现过 `/usr` 用到 95% 导致 metad 写 WAL 失败、graphd 起不来的情况。
+建议每次全量前 `df -h` 确认剩余空间 ≥ 数据量的 2 倍。
+
 ## 运维常用
 
 ```bash

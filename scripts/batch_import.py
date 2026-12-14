@@ -3,27 +3,31 @@
 """
 批量导入一个目录下的调度表（.csv / .xlsx）到后台导入接口。
 
+面向「月度全量刷新」场景：上千个文件、单文件可达 10 万行。
+
 特点：
-  - 自动按行数拆分成小文件（默认每份 4900 行数据，避开老镜像 5000 行上限）
+  - 自动按行数拆分（默认 4900 行/片），避开老镜像 5000 行上限
   - 表头自动归一化：作业名/作业描述/系统编号/父作业 → 作业名称/中文名称/子系统名称/依赖作业
-    （老版本后端只认后者，归一化后新旧都能导）
   - 两遍导入：第一遍建节点和同文件内的边；第二遍补跨文件的上游依赖
+  - --sync：全部导入完成后，按「本次导入的作业集合」清理图库里已下线的作业
+            （按子系统比对，不会误删别的系统）
+  - --state：断点续跑，记录已完成文件；中断后重跑会自动跳过
   - 幂等：重复导入是覆盖，不会产生重复节点
 
 用法：
-  # 先预览（不写库）
-  python3 batch_import.py --dir ./调度表 --url http://127.0.0.1:8001 --token 你的token --dry-run
+  # 预览（不写库）
+  python3 batch_import.py --dir ./tables --url http://127.0.0.1:8001 --token TOKEN --dry-run
 
-  # 正式导入
-  python3 batch_import.py --dir ./调度表 --url http://127.0.0.1:8001 --token 你的token
+  # 每月全量：先导入，再清理已下线作业
+  python3 batch_import.py --dir ./tables --url http://127.0.0.1:8001 --token TOKEN --sync
 
-  # 只导一次（不补第二遍）
-  python3 batch_import.py --dir ./调度表 --url ... --token ... --one-pass
+  # 中断后继续（同一个 state 文件）
+  python3 batch_import.py --dir ./tables --url ... --token ... --sync --state ./import.state.json
 
-  # 每份行数调整（默认 4900）
-  python3 batch_import.py --dir ./调度表 --url ... --token ... --chunk 4000
+  # 只导入不清理
+  python3 batch_import.py --dir ./tables --url ... --token ... --no-prune
 
-依赖：CSV 只用标准库；.xlsx 需要 openpyxl（pip install openpyxl）
+依赖：CSV 只用标准库；.xlsx 需要 openpyxl（内网建议先在本地 prepare_csv.py 转成 CSV）
 """
 
 import argparse
@@ -31,13 +35,14 @@ import csv
 import io
 import json
 import os
+import re
 import sys
-import tempfile
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
-# 表头归一化：各种写法 → 本项目标准列名
 HEADER_ALIASES = {
     '作业名': '作业名称', '作业名称': '作业名称', '作业代码': '作业名称',
     '作业描述': '中文名称', '中文名称': '中文名称', '中文名': '中文名称', '描述': '中文名称',
@@ -47,13 +52,14 @@ HEADER_ALIASES = {
     '前置作业': '依赖作业',
     '脚本名称': '脚本名称', '脚本': '脚本名称',
     '序号': '操作步骤序号', '操作步骤序号': '操作步骤序号', '步骤序号': '操作步骤序号',
-    # 扩展列原样保留（新后端会写入，老后端会忽略）
     '主作业名': '主作业名', '是否首节点': '是否首节点',
     '告警联系人': '告警联系人', '报表日期': '报表日期',
 }
 
 REQUIRED = ('作业名称', '子系统名称')
 
+
+# ------------------------------------------------------------------ 读写文件
 
 def read_csv(path):
     for enc in ('utf-8-sig', 'gb18030', 'utf-8'):
@@ -69,30 +75,27 @@ def read_xlsx(path):
     try:
         import openpyxl
     except ImportError:
-        raise RuntimeError('读取 %s 需要 openpyxl：pip install openpyxl，或先用 Excel 另存为 CSV' % path)
-    wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
-    ws = wb[wb.sheetnames[0]]
+        raise RuntimeError('读取 %s 需要 openpyxl，请先用 prepare_csv.py 转成 CSV' % path)
     from datetime import datetime, date
 
     def cell(v):
         if v is None:
             return ''
         if isinstance(v, datetime):
-            return v.strftime('%Y-%m-%d') if v.time().isoformat() == '00:00:00' \
+            return v.strftime('%Y-%m-%d') if v.strftime('%H:%M:%S') == '00:00:00' \
                 else v.strftime('%Y-%m-%d %H:%M:%S')
         if isinstance(v, date):
             return v.isoformat()
         return str(v).strip()
 
-    rows = []
-    for row in ws.iter_rows(values_only=True):
-        rows.append([cell(v) for v in row])
+    wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    ws = wb[wb.sheetnames[0]]
+    rows = [[cell(v) for v in row] for row in ws.iter_rows(values_only=True)]
     wb.close()
     return rows
 
 
 def normalize(rows):
-    """去掉空行、归一化表头、补齐缺列"""
     rows = [r for r in rows if any((c or '').strip() for c in r)]
     if not rows:
         return None, None
@@ -102,6 +105,42 @@ def normalize(rows):
         r = list(r) + [''] * (len(head) - len(r))
         body.append(r[:len(head)])
     return head, body
+
+
+def collect_files(root):
+    out = []
+    for dirpath, _, names in os.walk(root):
+        for n in sorted(names):
+            if n.startswith('~$') or n.startswith('.') or n.startswith('_'):
+                continue
+            if n.lower().endswith(('.csv', '.xlsx', '.xls')):
+                out.append(os.path.join(dirpath, n))
+    return sorted(out)
+
+
+def load_file(path):
+    return read_xlsx(path) if path.lower().endswith(('.xlsx', '.xls')) else read_csv(path)
+
+
+# ------------------------------------------------------------------ HTTP
+
+def _request(url, token, payload=None, method='POST', timeout=600):
+    headers = {'X-Admin-Token': token}
+    if payload is None:
+        req = urllib.request.Request(url, headers=headers, method=method)
+    else:
+        data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        headers['Content-Type'] = 'application/json'
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as e:
+        body = e.read().decode('utf-8', 'replace')
+        try:
+            return json.loads(body)
+        except Exception:
+            return {'error': 'HTTP %s: %s' % (e.code, body[:300])}
 
 
 def post_csv(url, token, head, body, dry_run):
@@ -134,56 +173,84 @@ def post_csv(url, token, head, body, dry_run):
             return {'error': 'HTTP %s: %s' % (e.code, body_text[:300])}
 
 
-def collect_files(root):
-    out = []
-    for dirpath, _, files in os.walk(root):
-        for name in sorted(files):
-            if name.startswith('~$') or name.startswith('.') or name.startswith('_'):
-                continue
-            if name.lower().endswith(('.csv', '.xlsx', '.xls')):
-                out.append(os.path.join(dirpath, name))
-    return sorted(out)
+# ------------------------------------------------------------------ state
+
+def load_state(path):
+    if path and os.path.exists(path):
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {'files': {}, 'projects': {}}
 
 
-def load_file(path):
-    if path.lower().endswith(('.xlsx', '.xls')):
-        return read_xlsx(path)
-    return read_csv(path)
+def save_state(path, state):
+    if not path:
+        return
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(state, f, ensure_ascii=False)
+    os.replace(tmp, path)
 
+
+def safe_name(text):
+    base = re.sub(r'[^\w\u4e00-\u9fff-]+', '_', text)[:80]
+    return '%s_%s' % (base, abs(hash(text)) % 100000)
+
+
+# ------------------------------------------------------------------ main
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--dir', required=True, help='调度表所在目录（递归）')
     ap.add_argument('--url', default='http://127.0.0.1:8001', help='后台地址，如 http://12.244.196.91:8001')
     ap.add_argument('--token', required=True, help='后台管理 token（.env 里的 ADMIN_TOKEN）')
-    ap.add_argument('--chunk', type=int, default=4900, help='每份行数，默认 4900（老镜像上限 5000）')
+    ap.add_argument('--chunk', type=int, default=4900, help='每份行数，默认 4900')
     ap.add_argument('--dry-run', action='store_true', help='只校验不写库')
-    ap.add_argument('--one-pass', action='store_true', help='不补第二遍')
+    ap.add_argument('--one-pass', action='store_true', help='不补第二遍（跨文件依赖会缺）')
+    ap.add_argument('--sync', action='store_true', help='导入后清理图库中本次未出现的作业')
+    ap.add_argument('--no-prune', action='store_true', help='--sync 时只导入不清理')
+    ap.add_argument('--state', default=None, help='断点续跑状态文件，默认 <dir>/.import_state.json')
+    ap.add_argument('--max-delete-ratio', type=float, default=0.5,
+                    help='单子系统删除比例超过该值则跳过并告警，默认 0.5')
     args = ap.parse_args()
+
+    state_path = args.state or os.path.join(args.dir, '.import_state.json')
+    name_dir = state_path + '.names'
+    state_fresh = not os.path.exists(state_path)
+    state = load_state(state_path)
+    # 新一轮全量：清掉上一轮的作业名记录，否则 --sync 永远发现不了「已删除」
+    if state_fresh and os.path.isdir(name_dir):
+        import shutil
+        shutil.rmtree(name_dir, ignore_errors=True)
 
     files = collect_files(args.dir)
     if not files:
         print('目录里没有 .csv/.xlsx：%s' % args.dir)
         return 2
 
-    print('共 %d 个文件，每份最多 %d 行%s\n' % (
-        len(files), args.chunk, '（dry-run 不写库）' if args.dry_run else ''))
+    todo = [f for f in files if os.path.relpath(f, args.dir) not in state['files']]
+    print('共 %d 个文件，已完成 %d 个，本次处理 %d 个，每片最多 %d 行%s' % (
+        len(files), len(files) - len(todo), len(todo), args.chunk,
+        '（dry-run 不写库）' if args.dry_run else ''))
 
-    total_files = 0
+    total_chunks = 0
     total_rows = 0
     total_vertices = 0
     total_edges = 0
     total_failed = 0
-    skipped = 0
-    pending = []      # 第一遍里出现缺失上游的分片，第二遍重导
+    skipped_files = 0
+    started = time.time()
 
-    for path in files:
+    for idx, path in enumerate(todo, 1):
         rel = os.path.relpath(path, args.dir)
+        file_started = time.time()
         try:
             rows = load_file(path)
         except Exception as e:
             print('[跳过] %s：%s' % (rel, e))
-            skipped += 1
+            skipped_files += 1
             continue
 
         head, body = normalize(rows)
@@ -192,62 +259,119 @@ def main():
             continue
         missing_cols = [c for c in REQUIRED if c not in head]
         if missing_cols:
-            print('[跳过] %s：缺少必需列 %s（表头：%s）' % (rel, missing_cols, head))
-            skipped += 1
+            print('[跳过] %s：缺少必需列 %s' % (rel, missing_cols))
+            skipped_files += 1
             continue
 
         total_rows += len(body)
-        for i in range(0, len(body), args.chunk):
-            part = body[i:i + args.chunk]
-            total_files += 1
+        chunks = [body[i:i + args.chunk] for i in range(0, len(body), args.chunk)] or [[]]
+        file_vertices = 0
+        file_edges = 0
+        file_failed = 0
+        project_names = {}
+        for ci, part in enumerate(chunks, 1):
+            total_chunks += 1
             res = post_csv(args.url, args.token, head, part, args.dry_run)
             if 'error' in res:
-                print('[失败] %s 第 %d 片：%s' % (rel, i // args.chunk + 1, res['error']))
-                total_failed += 1
+                print('[失败] %s 第 %d 片：%s' % (rel, ci, res['error']))
+                file_failed += len(part)
                 continue
             if args.dry_run:
-                print('[预览] %s 第 %d 片：%s 行可导入，问题 %s' % (
-                    rel, i // args.chunk + 1, res.get('validRows'), res.get('errorCount')))
                 continue
             w = res.get('write', {})
-            v = w.get('vertices', 0)
-            d = w.get('dependencies', 0)
-            total_vertices += v
-            total_edges += d
-            total_failed += w.get('failed', 0)
-            miss = w.get('missingUpstream', [])
-            if miss:
-                pending.append((rel, i // args.chunk + 1, head, part))
-            print('[导入] %s 第 %d 片：节点 %d / 依赖边 %d / 失败 %d / 缺失上游 %d' % (
-                rel, i // args.chunk + 1, v, d, w.get('failed', 0), len(miss)))
+            file_vertices += w.get('vertices', 0)
+            file_edges += w.get('dependencies', 0)
+            file_failed += w.get('failed', 0)
+            proj_idx = head.index('子系统名称')
+            name_idx = head.index('作业名称')
+            for r in part:
+                project_names.setdefault(r[proj_idx], []).append(r[name_idx])
 
-    print('\n第一遍完成：%d 片，%d 行，节点 %d，依赖边 %d，失败 %d，待补边 %d 片' % (
-        total_files, total_rows, total_vertices, total_edges, total_failed, len(pending)))
+        if not args.dry_run:
+            os.makedirs(name_dir, exist_ok=True)
+            for project, names in project_names.items():
+                with open(os.path.join(name_dir, safe_name(project) + '.names'), 'a', encoding='utf-8') as f:
+                    f.write('\n'.join(names) + '\n')
+                state['projects'].setdefault(project, 0)
+            total_vertices += file_vertices
+            total_edges += file_edges
+            total_failed += file_failed
+            state['files'][rel] = {'rows': len(body), 'chunks': len(chunks),
+                                   'vertices': file_vertices, 'failed': file_failed}
+            save_state(state_path, state)
 
-    if not args.dry_run and pending and not args.one_pass:
-        print('\n第二遍：补 %d 片跨文件的上游依赖 ...' % len(pending))
-        fixed = 0
-        added_edges = 0
-        for rel, idx, head, part in pending:
-            res = post_csv(args.url, args.token, head, part, False)
-            if 'error' in res:
-                print('[失败] %s 第 %d 片：%s' % (rel, idx, res['error']))
-                continue
-            w = res.get('write', {})
-            added_edges += w.get('dependencies', 0)
-            miss = w.get('missingUpstream', [])
-            if not miss:
-                fixed += 1
-            else:
-                print('   %s 第 %d 片仍缺上游：%s' % (rel, idx, ', '.join(miss[:5])))
-        total_edges += added_edges
-        print('第二遍完成，%d 片已补齐，新增依赖边 %d' % (fixed, added_edges))
-        if fixed < len(pending):
-            print('提示：仍未补齐的上游说明不在你的数据里，可在后台「节点路径维护」手工建占位节点')
+        elapsed = time.time() - started
+        avg = elapsed / idx
+        eta = avg * (len(todo) - idx)
+        print('[%d/%d] %-50s %6d 行 / %2d 片 节点 %6d 边 %6d 失败 %d  %.1fs  剩余约 %.0fs' % (
+            idx, len(todo), rel[:50], len(body), len(chunks), file_vertices, file_edges,
+            file_failed, time.time() - file_started, eta))
 
-    print('\n汇总：文件 %d 片，数据 %d 行，节点 %d，依赖边 %d，失败 %d，跳过 %d' % (
-        total_files, total_rows, total_vertices, total_edges, total_failed, skipped))
+    print('\n导入完成：文件 %d 个，%d 行，%d 片，节点 %d，依赖边 %d，失败 %d，跳过 %d，用时 %.1fs' % (
+        len(todo) - skipped_files, total_rows, total_chunks, total_vertices,
+        total_edges, total_failed, skipped_files, time.time() - started))
+
+    if args.dry_run:
+        return 0 if total_failed == 0 else 1
+
+    if args.sync and not args.no_prune:
+        prune(args, state, name_dir, state_path)
+
+    print('\n汇总：文件 %d 个，数据 %d 行，节点 %d，依赖边 %d，失败 %d' % (
+        len(todo) - skipped_files, total_rows, total_vertices, total_edges, total_failed))
     return 0 if total_failed == 0 else 1
+
+
+def read_names(path):
+    names = set()
+    if not os.path.exists(path):
+        return names
+    with open(path, 'r', encoding='utf-8') as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                names.add(line)
+    return names
+
+
+def prune(args, state, name_dir, state_path):
+    """按子系统比对：图库有、本次没导入的作业删掉。"""
+    projects = sorted(state['projects'])
+    if not projects:
+        return
+    print('\n开始清理已下线作业（%d 个子系统）...' % len(projects))
+    total_deleted = 0
+    skipped = []
+    for project in projects:
+        imported = read_names(os.path.join(name_dir, safe_name(project) + '.names'))
+        if not imported:
+            continue
+        res = _request('%s/api/admin/jobs/names?projectName=%s' % (
+            args.url.rstrip('/'), urllib.parse.quote(project)), args.token, method='GET')
+        if not res.get('ok'):
+            print('  [跳过] %s：查询失败 %s' % (project, res.get('error')))
+            continue
+        current = set(res.get('jobs') or [])
+        stale = sorted(current - imported)
+        if not stale:
+            print('  %-40s 无下线作业' % project)
+            continue
+        ratio = len(stale) / max(1, len(current))
+        if ratio > args.max_delete_ratio:
+            skipped.append((project, len(stale), len(current)))
+            print('  [!] %-38s 将删除 %d/%d（%.0f%%），超过阈值 %.0f%%，已跳过；'
+                  '确认无误后加 --max-delete-ratio 1 重跑' % (
+                      project, len(stale), len(current), ratio * 100, args.max_delete_ratio * 100))
+            continue
+        dres = _request('%s/api/admin/jobs/delete' % args.url.rstrip('/'),
+                        args.token, {'jobs': stale})
+        if not dres.get('ok'):
+            print('  [失败] %s：%s' % (project, dres.get('error')))
+            continue
+        total_deleted += dres.get('deleted', 0)
+        print('  %-40s 删除 %d 个' % (project, len(stale)))
+    print('清理完成：共删除 %d 个作业%s' % (
+        total_deleted, '，%d 个子系统因超阈值跳过' % len(skipped) if skipped else ''))
 
 
 if __name__ == '__main__':

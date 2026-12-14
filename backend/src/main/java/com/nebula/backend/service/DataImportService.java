@@ -285,6 +285,75 @@ public class DataImportService {
         }
     }
 
+    /** 列出某个子系统下全部作业名（供批量同步比对） */
+    public List<String> listJobNames(String projectName) {
+        List<String> names = new ArrayList<>();
+        if (projectName == null || projectName.isBlank()) {
+            return names;
+        }
+        Session session = null;
+        try {
+            session = openSession();
+            String q = "GO FROM " + quote(projectName.trim())
+                    + " OVER BELONGS_TO REVERSELY YIELD id($$) AS job_id";
+            ResultSet rs = session.execute(q);
+            if (!rs.isSucceeded()) {
+                throw new ImportException("查询作业列表失败: " + rs.getErrorMessage());
+            }
+            for (int i = 0; i < rs.rowsSize(); i++) {
+                String v = str(rs.rowValues(i), "job_id");
+                if (v != null && !v.isEmpty()) {
+                    names.add(v);
+                }
+            }
+        } catch (ImportException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ImportException("查询作业列表失败: " + e.getMessage());
+        } finally {
+            release(session);
+        }
+        return names;
+    }
+
+    /** 批量删除作业（DELETE VERTEX ... WITH EDGE 会连带删除关联边） */
+    public Map<String, Object> deleteJobs(List<String> jobs) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        int deleted = 0;
+        int failed = 0;
+        if (jobs == null || jobs.isEmpty()) {
+            out.put("deleted", 0);
+            out.put("failed", 0);
+            return out;
+        }
+        Session session = null;
+        try {
+            session = openSession();
+            for (List<String> batch : chunks(jobs, WRITE_BATCH)) {
+                StringBuilder q = new StringBuilder("DELETE VERTEX ");
+                for (int i = 0; i < batch.size(); i++) {
+                    if (i > 0) {
+                        q.append(", ");
+                    }
+                    q.append(quote(batch.get(i)));
+                }
+                q.append(" WITH EDGE");
+                if (exec(session, q.toString())) {
+                    deleted += batch.size();
+                } else {
+                    failed += batch.size();
+                }
+            }
+        } catch (Exception e) {
+            throw new ImportException("删除作业失败: " + e.getMessage());
+        } finally {
+            release(session);
+        }
+        out.put("deleted", deleted);
+        out.put("failed", failed);
+        return out;
+    }
+
     /** 查询这些子系统下已有的作业名 */
     private List<String> existingJobNames(Set<String> projects) {
         List<String> names = new ArrayList<>();
