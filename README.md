@@ -254,7 +254,7 @@ python3 scripts/prepare_csv.py --dir ./iops_output --out ./import_csv
 
 ```bash
 python3 scripts/batch_import.py --dir ./import_csv \
-  --url http://127.0.0.1:8003 --token "$ADMIN_TOKEN" \
+  --url http://127.0.0.1:8001 --token "$ADMIN_TOKEN" \
   --sync --state ./import.state.json
 ```
 
