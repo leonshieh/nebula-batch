@@ -25,6 +25,11 @@ nebula_graph_manager/
 │   ├── scripts/                  # reset_data / ensure_schema / bootstrap 等
 │   └── data/                     # CSV 数据 + job_error.sqlite
 ├── scripts/                      # 离线打包、批量导入、CSV 预处理
+│   ├── make-offline-bundle.sh    # 打包离线镜像
+│   ├── prepare_csv.py            # xlsx → CSV 分片（本地跑）
+│   └── batch_import.py           # 目录级批量导入（续跑/对齐/备份）
+├── tools/
+│   └── mcp_server.py             # MCP stdio 服务（把只读工具接给 Agent）
 └── docs/screenshots/
 ```
 
@@ -37,6 +42,9 @@ nebula_graph_manager/
 | 链路溯源 | 多级上下游（默认 3 级可调）、拓扑图、子系统泳道、只看向链路、文件节点、悬浮详情、AI 解读 |
 | 异常统计 | 图库 + sqlite 双数据源、周/月趋势、高频错误、处置方案 |
 | AI 助手 | 7 个只读工具，OpenAI 兼容协议，可接内网模型 |
+| 工具接口 | `/api/tools` 对外暴露只读工具，支持 HTTP 直调与 MCP（见 [TOOLS-INTEGRATION.md](TOOLS-INTEGRATION.md)） |
+| 异常记录写入 | 后台导入 / 单条接口 / 机器人命令，双写图库 + sqlite |
+| 批量导入 | 单文件 20 万行、目录级批量、断点续跑、按表对齐、删除前自动备份 |
 | 后台管理 | `/backend`：数据导入（4 类）、异常记录维护、节点/路径维护 |
 
 ---
@@ -215,6 +223,22 @@ docker compose -f docker-compose.yml -f docker-compose.nebula.yml up -d --force-
 勾选「按表对齐（全量同步）」后：表里新增的插入、变化的覆盖、**图库有而表里没有的删除**，依赖边按新表重建。
 不勾选则只增改不删。删除范围仅限**本文件涉及的子系统**。
 
+### 单条写入异常记录（外部入口）
+
+除后台批量导入外，还有一个单条写入接口，适合机器人/工单系统回写：
+
+```http
+POST /api/admin/errors/record?dryRun=false
+X-Admin-Token: <ADMIN_TOKEN>
+{"jobName":"ABSS00","errorTime":"2026-12-12 08:00","errorType":"ORA-01861","solution":"改 YYYYMMDD 后重跑"}
+```
+
+- `errorTime` 支持 `2026-12-12 08:00`、`2026-12-12`、`12-12 08:00`、`08:30`，统一归一化到**分钟**
+- 同作业同分钟重复写入 = **覆盖**；`dryRun=true` 会返回 `overwrites` 供入口提示
+- 作业不存在返回 400，避免错别字造出孤儿记录
+
+> dd-bridge 机器人用 `/记录` 命令对接这个接口，带二次确认，详见其 README 第 16 节。
+
 ### 命令行批量导入
 
 ```bash
@@ -311,6 +335,8 @@ $DC logs -f frontend
 ./verify.sh
 ```
 
+> 月度全量产生的 `import_csv/backup-*/` 建议只保留最近 2~3 份，旧目录手动删除即可。
+
 ---
 
 ## API 摘要
@@ -330,6 +356,10 @@ $DC logs -f frontend
 | `GET/POST/PUT/DELETE /api/maintenance/...` | 节点与路径维护 |
 | `GET /api/tools` | 工具清单（OpenAI tools 格式） |
 | `POST /api/tools/call` | 执行工具（供外部系统/Agent 调用） |
+| `POST /api/admin/errors/record` | 单条异常记录写入（`dryRun`） |
+| `GET /api/admin/jobs/names` | 列出子系统全部作业名（同步比对用） |
+| `GET /api/admin/jobs/export` | 导出子系统作业为可再导入的 CSV（备份/回滚） |
+| `POST /api/admin/jobs/delete` | 批量删除作业（连带边） |
 
 > 后台接口需要请求头 `X-Admin-Token: <ADMIN_TOKEN>`。
 
