@@ -218,6 +218,8 @@ def main():
     ap.add_argument('--backup', default=None,
                     help='清理前把各子系统导出成 CSV 备份到这里（默认 <dir>/backup-<时间>）')
     ap.add_argument('--no-backup', action='store_true', help='清理前不备份（不推荐）')
+    ap.add_argument('--keep-backups', type=int, default=3,
+                    help='保留最近 N 份备份目录，更早的自动删除；0=不清理，默认 3')
     ap.add_argument('--max-delete-ratio', type=float, default=0.5,
                     help='单子系统删除比例超过该值则跳过并告警，默认 0.5')
     args = ap.parse_args()
@@ -325,9 +327,12 @@ def main():
         if not args.no_backup:
             backup_dir = args.backup or os.path.join(
                 args.dir, 'backup-' + time.strftime('%Y%m%d-%H%M%S'))
-            os.makedirs(backup_dir, exist_ok=True)
-            print('\n清理前备份目录：%s' % backup_dir)
+            print('\n清理前备份目录：%s（仅在需要删除时写入）' % backup_dir)
         prune(args, state, name_dir, state_path, backup_dir)
+        if backup_dir and os.path.isdir(backup_dir) and args.keep_backups > 0:
+            removed = cleanup_backups(backup_dir, args.keep_backups)
+            if removed:
+                print('已清理旧备份 %d 份：%s' % (len(removed), ', '.join(removed)))
 
     print('\n汇总：文件 %d 个，数据 %d 行，节点 %d，依赖边 %d，失败 %d' % (
         len(todo) - skipped_files, total_rows, total_vertices, total_edges, total_failed))
@@ -350,6 +355,7 @@ def backup_project(args, project, backup_dir):
     """导出某子系统的作业+依赖为 CSV，失败返回 None（调用方应放弃该子系统的删除）。"""
     if not backup_dir:
         return None
+    os.makedirs(backup_dir, exist_ok=True)
     path = os.path.join(backup_dir, safe_name(project) + '.csv')
     if os.path.exists(path) and os.path.getsize(path) > 0:
         return path
@@ -365,6 +371,36 @@ def backup_project(args, project, backup_dir):
     with open(path, 'wb') as f:
         f.write(data)
     return path
+
+
+def cleanup_backups(backup_dir, keep):
+    """只清理与 backup-YYYYmmdd-HHMMSS 同级的旧备份目录，且目录里得有 csv，避免误删。"""
+    import shutil
+
+    parent = os.path.dirname(os.path.abspath(backup_dir)) or '.'
+    pattern = re.compile(r'^backup-\d{8}-\d{6}$')
+    current = os.path.basename(os.path.abspath(backup_dir))
+    candidates = []
+    try:
+        for name in os.listdir(parent):
+            full = os.path.join(parent, name)
+            if name == current or not os.path.isdir(full) or not pattern.match(name):
+                continue
+            candidates.append((name, full))
+    except OSError:
+        return []
+    # 时间戳命名可直接按名字倒序 = 新到旧
+    candidates.sort(reverse=True)
+    removed = []
+    for name, full in candidates[keep - 1:] if keep > 1 else candidates:
+        try:
+            if not any(f.endswith('.csv') for f in os.listdir(full)):
+                continue  # 不像本工具生成的备份，跳过
+            shutil.rmtree(full, ignore_errors=True)
+            removed.append(name)
+        except OSError:
+            continue
+    return removed
 
 
 def prune(args, state, name_dir, state_path, backup_dir=None):

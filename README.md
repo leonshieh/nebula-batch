@@ -289,6 +289,8 @@ python3 scripts/batch_import.py --dir ./import_csv \
   确认无误后加 `--max-delete-ratio 1` 重跑
 - **清理前自动备份**：每个会被删减的子系统导出成 CSV 放到 `<dir>/backup-<时间>/`，
   导出失败则该子系统不删除。`--no-backup` 可关闭
+- **自动保留最近 3 份备份**：更早的 `backup-YYYYmmdd-HHMMSS` 目录会被删除
+  （`--keep-backups N` 调整，`0` 表示不清理；只清理同级的备份目录，不碰别的东西）
 
 **回滚**（误删后恢复）：
 
@@ -335,7 +337,8 @@ $DC logs -f frontend
 ./verify.sh
 ```
 
-> 月度全量产生的 `import_csv/backup-*/` 建议只保留最近 2~3 份，旧目录手动删除即可。
+> 月度全量产生的 `import_csv/backup-*/` 默认只保留最近 3 份，更早的会在下次执行时自动删除
+> （`--keep-backups N` 可调）；`--backup DIR` 可指定其他位置。
 
 ---
 
