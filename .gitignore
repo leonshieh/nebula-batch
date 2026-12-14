@@ -124,3 +124,6 @@ nebula-images.tar
 
 # 本地 npm 调试产物
 .npm-cache/
+
+# 离线交付包（需要入库，覆盖上面的 *.tar.gz）
+!releases/*.tar.gz
